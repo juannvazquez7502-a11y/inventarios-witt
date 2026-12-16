@@ -2664,6 +2664,7 @@ body:has(#screen-scan.active) .fab-search{top:calc(10px + env(safe-area-inset-to
 
 /* Avance: título y barra fina en la banda; el ritmo del día baja a su propia tarjeta */
 #screen-home #pace-box:not([hidden]){display:contents;}
+#screen-home #btn-tabla-inv{order:9;grid-column:1 / -1;margin:12px 0 0 !important;min-height:46px;background:var(--g-card);color:var(--g-ink);box-shadow:var(--g-shadow);border-radius:var(--g-r-card);font:600 15px/1.2 var(--font);}   /* v5.5: debajo del buscador */
 #screen-home .pace-top{order:3;grid-column:1 / -1;display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:0;padding:20px 4px 10px;}
 #screen-home .pace-title{font:500 13px/1.2 var(--font);letter-spacing:0;text-transform:none;color:var(--g-on-hero-2);}
 #screen-home .pace-rate{font:600 13px/1.2 var(--font);color:var(--g-on-hero);}
@@ -6476,6 +6477,7 @@ html.witt-hoyo-negro #app-launcher .witt-curva{ opacity:0 !important; }
         <div class="pace-bar"><div id="pace-fill"></div></div>
         <div class="pace-txt" id="pace-txt"></div>
       </div>
+      <button type="button" class="btn ghost" id="btn-tabla-inv" style="margin-top:12px;width:100%;display:flex;align-items:center;justify-content:center;gap:8px;" hidden>📋 Ver inventario en tabla</button>
       <div id="active-sheet-ind" class="hint" style="margin-top:12px;">Sin archivo maestro cargado.</div>
       <div id="session-actions" style="display:none; margin-top:14px;">
         <div class="ios-list">
@@ -7488,6 +7490,43 @@ html.witt-hoyo-negro #app-launcher .witt-curva{ opacity:0 !important; }
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
+// v5.5: herramientas libres que se cargan solo cuando se necesitan (la primera vez bajan de internet y
+// quedan guardadas en el teléfono). Si alguna no carga, la app sigue con su forma de antes.
+var LIBS = {
+  compresor: ["https://cdn.jsdelivr.net/npm/browser-image-compression@2.0.2/dist/browser-image-compression.js", "imageCompression"], // MIT
+  exifr:     ["https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/lite.umd.js", "exifr"],                                                   // MIT
+  confeti:   ["https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.4/dist/confetti.browser.js", "confetti"],                               // ISC
+  ufuzzy:    ["https://cdn.jsdelivr.net/npm/@leeoniya/ufuzzy@1.0.19/dist/uFuzzy.iife.min.js", "uFuzzy"],                               // MIT
+  papa:      ["https://cdn.jsdelivr.net/npm/papaparse@5.7.2/papaparse.min.js", "Papa"],                                                  // MIT
+  fflate:    ["https://cdn.jsdelivr.net/npm/fflate@0.8.4/umd/index.js", "fflate"],                                                       // MIT
+  dexie:     ["https://cdn.jsdelivr.net/npm/dexie@4.4.7/dist/dexie.min.js", "Dexie"],                                                    // Apache-2.0
+  comlink:   ["https://cdn.jsdelivr.net/npm/comlink@4.4.2/dist/umd/comlink.min.js", "Comlink"],                                          // Apache-2.0
+  tabla:     ["https://cdn.jsdelivr.net/npm/tabulator-tables@6.7.1/dist/js/tabulator.min.js", "Tabulator",
+              "https://cdn.jsdelivr.net/npm/tabulator-tables@6.7.1/dist/css/tabulator_midnight.min.css"]                                // MIT
+};
+var _libsP = {};
+// Regresa la herramienta lista, o null si no se pudo cargar (sin internet la primera vez, etc.)
+function cargarLib(nombre, ms){
+  var d = LIBS[nombre]; if(!d) return Promise.resolve(null);
+  if(window[d[1]]) return Promise.resolve(window[d[1]]);
+  if(!_libsP[nombre]){
+    _libsP[nombre] = new Promise(function(res){
+      if(d[2] && !document.querySelector('link[data-lib="' + nombre + '"]')){ var l = document.createElement("link"); l.rel = "stylesheet"; l.href = d[2]; l.setAttribute("data-lib", nombre); document.head.appendChild(l); }
+      var s = document.createElement("script"); s.src = d[0]; s.async = true;
+      s.onload = function(){ res(window[d[1]] || null); };
+      s.onerror = function(){ delete _libsP[nombre]; try{ s.remove(); }catch(e){} res(null); };
+      document.head.appendChild(s);
+    });
+  }
+  var p = _libsP[nombre];
+  return ms ? Promise.race([p, new Promise(function(r){ setTimeout(function(){ r(null); }, ms); })]) : p;
+}
+// Se bajan con calma al abrir la app, para que ya estén cuando se usen (y sirvan sin señal)
+setTimeout(function(){
+  (window.requestIdleCallback || function(f){ setTimeout(f, 2000); })(function(){ ["papa", "ufuzzy", "fflate", "dexie", "confeti", "comlink"].forEach(function(n){ cargarLib(n); }); });
+}, 6000);
+</script>
+<script>
 "use strict";
 
 // Versión visible en pantalla (esquina superior) para confirmar rápido si el
@@ -7562,7 +7601,27 @@ function openPhotoDB(){
   return _photoDbPromise;
 }
 
+// v5.5: Dexie (Apache-2.0) sobre la MISMA base de fotos del teléfono (mismo nombre y versión: no se mueve nada).
+// Además se le pide al navegador que no borre lo guardado aunque el teléfono ande corto de espacio.
+let _fotosDxP = null;
+function fotosDexie(){
+  if(!_fotosDxP){
+    _fotosDxP = cargarLib("dexie", 3000).then(async D=>{
+      if(!D) return null;
+      const db = new D(PHOTO_DB_NAME);
+      db.version(0.1).stores({ [PHOTO_STORE]: "" });   // versión 0.1 de Dexie = versión 1 de la base (la que ya existe)
+      await db.open();
+      try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist(); }catch(e){}
+      return db;
+    }).catch(e=>{ console.warn("Dexie no abrió la base de fotos; se usa la forma de antes", e); return null; });
+  }
+  return _fotosDxP;
+}
 async function savePhotoToDB(vin, blob){
+  try{
+    const dx = await fotosDexie();
+    if(dx){ await dx.table(PHOTO_STORE).put(blob, vin); return true; }
+  }catch(e){ console.warn("Dexie no guardó la foto; se intenta de la forma de antes", e); }
   try{
     const db = await openPhotoDB();
     return await new Promise((resolve, reject) => {
@@ -7885,8 +7944,43 @@ function downloadBlob(blob, filename){
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>{ try{ URL.revokeObjectURL(url); }catch(e){} }, 120000);
 }
+// v5.5: ZIP con fflate (varias veces más rápido que JSZip). Se usa igual que JSZip: file(), folder(), generateAsync().
+// Las fotos (ya comprimidas) se guardan sin volver a comprimir: así el ZIP sale mucho más rápido.
+function zipRapido(){
+  const archivos = [];   // [ruta, dato]
+  const api = {
+    __fflate: true,
+    file(nombre, dato){ archivos.push([nombre, dato]); return api; },
+    folder(pref){ const p = String(pref).replace(/\/+$/, "") + "/"; return { file(n, d){ archivos.push([p + n, d]); return this; }, folder(q){ return api.folder(p + q); } }; },
+    async generateAsync(opts){
+      const ent = {}, enc = new TextEncoder();
+      for(const [n, d] of archivos){
+        let u8;
+        if(d instanceof Uint8Array) u8 = d;
+        else if(d instanceof ArrayBuffer) u8 = new Uint8Array(d);
+        else if(d && typeof d.arrayBuffer === "function") u8 = new Uint8Array(await d.arrayBuffer());
+        else if(ArrayBuffer.isView(d)) u8 = new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
+        else u8 = enc.encode(String(d == null ? "" : d));
+        const sinComprimir = (opts && opts.compression === "STORE") || /\.(jpe?g|png|webp|heic|mp4|zip|xlsx|pdf|m4a|webm|ogg)$/i.test(n);
+        ent[n] = [u8, { level: sinComprimir ? 0 : 6 }];
+      }
+      const out = await new Promise((res, rej)=> fflate.zip(ent, (err, data)=> err ? rej(err) : res(data)));
+      return new Blob([out], { type: (opts && opts.mimeType) || "application/zip" });
+    }
+  };
+  return api;
+}
+function nuevoZip(){ return window.fflate ? zipRapido() : new JSZip(); }
 // Revisa que el ZIP se pueda abrir antes de entregarlo; si no, lo vuelve a armar sin comprimir.
 async function buildCheckedZip(zip){
+  if(zip && zip.__fflate){
+    let blob = await zip.generateAsync({ mimeType: "application/zip" });
+    try{ const z = fflate.unzipSync(new Uint8Array(await blob.arrayBuffer())); if(Object.keys(z).length) return blob; }catch(e){ console.warn("ZIP (fflate) no pasó la revisión, se arma de nuevo", e); }
+    blob = await zip.generateAsync({ compression: "STORE", mimeType: "application/zip" });
+    const z2 = fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
+    if(!Object.keys(z2).length) throw new Error("ZIP vacío");
+    return blob;
+  }
   let blob = await zip.generateAsync({ type: "blob", compression: "DEFLATE", mimeType: "application/zip" });
   try{ const z = await JSZip.loadAsync(blob); if(Object.keys(z.files).length) return blob; }catch(e){ console.warn("ZIP no pasó la revisión, se arma de nuevo", e); }
   blob = await zip.generateAsync({ type: "blob", compression: "STORE", mimeType: "application/zip" });
@@ -9073,6 +9167,36 @@ function invLibroFne(txt, nombre){
   const r = invReporteFne(txt); if(!r) return null;
   return invLibroSia(r, nombre, "FNE");
 }
+// v5.5: Excel leído en segundo plano (Comlink + worker). Regresa null si no se pudo (y se lee como antes).
+let _excelW = null;
+async function leerExcelAparte(u8){
+  try{
+    if(typeof Worker === "undefined") return null;
+    const C = await cargarLib("comlink", 3000); if(!C) return null;
+    if(!_excelW) _excelW = C.wrap(new Worker("herramientas-v1/excel-worker.js"));
+    const copia = u8.slice().buffer;                              // copia: el original queda por si hay que leer aquí
+    return await Promise.race([
+      _excelW.leer(C.transfer(copia, [copia]), { type: "array", cellDates: true }),
+      new Promise(r=> setTimeout(()=> r(null), 60000))
+    ]);
+  }catch(e){ console.warn("Excel aparte falló; se lee aquí", e); _excelW = null; return null; }
+}
+// v5.5: CSV con Papa Parse → libro de una hoja, todo como texto (igual que raw:true). null si no está o falla.
+function invCsvConPapa(txt, FS){
+  try{
+    if(!window.Papa) return null;
+    const r = Papa.parse(String(txt || "").replace(/^﻿/, ""), { delimiter: FS || "", skipEmptyLines: false, dynamicTyping: false });
+    let filas = r && r.data;
+    if(!Array.isArray(filas) || !filas.length) return null;
+    while(filas.length && filas[filas.length - 1].length === 1 && filas[filas.length - 1][0] === "") filas.pop();   // renglón vacío del final
+    filas = filas.map(f=> f.map(v=> v == null ? "" : String(v)));
+    const ws = XLSX.utils.aoa_to_sheet(filas);
+    // las celdas vacías no se guardan (igual que al leer con SheetJS)
+    Object.keys(ws).forEach(k=>{ if(k[0] !== "!" && ws[k] && ws[k].v === ""){ delete ws[k]; } });
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Hoja1");
+    return wb;
+  }catch(e){ console.warn("Papa Parse falló; se usa el lector de antes", e); return null; }
+}
 // Lee un archivo y regresa el libro (Excel tal cual; CSV como una hoja con el nombre elegido).
 function invLeerArchivo(file, nombreCsv){
   return new Promise((resolve, reject)=>{
@@ -9091,12 +9215,14 @@ function invLeerArchivo(file, nombreCsv){
           const sn = invSoloAutosNuevas(txt);
           const txtUsar = sn ? sn.texto : txt;
           // raw: el texto se queda como viene (fechas d/m/aaaa y ceros a la izquierda no se alteran)
-          const wb = XLSX.read(txtUsar, { type:"string", FS: invSeparadorCsv(txt), raw:true });
+          // v5.5: si ya está Papa Parse, él lee el CSV (aguanta comillas y comas dentro de nombres sin descuadrar)
+          const wb = invCsvConPapa(txtUsar, invSeparadorCsv(txt)) || XLSX.read(txtUsar, { type:"string", FS: invSeparadorCsv(txt), raw:true });
           const viejo = wb.SheetNames[0], nuevo = invNombreHoja(nombreCsv) || invNombreHoja(invSinExt(file.name)) || "Hoja1";
           if(viejo && viejo !== nuevo){ wb.Sheets[nuevo] = wb.Sheets[viejo]; delete wb.Sheets[viejo]; wb.SheetNames[0] = nuevo; }
           resolve(wb);
         } else {
-          const wb = XLSX.read(buf, { type:"array", cellDates:true });
+          // v5.5: el Excel se lee aparte de la pantalla (Comlink); si no se puede, aquí mismo como antes
+          leerExcelAparte(buf).then(w=> w || XLSX.read(buf, { type:"array", cellDates:true }), ()=> XLSX.read(buf, { type:"array", cellDates:true })).then(wb=>{
           // v4.8: el mismo reporte de Usadas abierto y guardado en Excel también se acomoda
           try{
             if(wb.SheetNames.length === 1){
@@ -9110,6 +9236,7 @@ function invLeerArchivo(file, nombreCsv){
             }
           }catch(e){ console.warn("usadas xlsx", e); }
           resolve(wb);
+          }).catch(reject);
         }
       }catch(e){ reject(e); }
     };
@@ -9542,6 +9669,66 @@ function rebuildRecordsFromMeta(){
   return totalCount;
 }
 
+// ---------- v5.5: inventario en tabla (Tabulator) ----------
+// Toda la lista como un Excel: filtro en cada columna, ordenar tocando el título y lista rápida aunque sean miles.
+// Tocar un renglón abre esa unidad para marcarla.
+let _tablaInv = null;
+async function abrirTablaInventario(){
+  if(!State.recordsList.length){ toastError("Primero carga el inventario."); return; }
+  let ov = document.getElementById("tabla-inv-ov");
+  if(!ov){
+    ov = document.createElement("div"); ov.id = "tabla-inv-ov";
+    ov.style.cssText = "position:fixed;inset:0;z-index:9000;background:var(--bg,#0b0d10);display:flex;flex-direction:column;padding:calc(10px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom));";
+    ov.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;"><b style="flex:1;font-size:17px;">📋 Inventario en tabla</b><span id="tabla-inv-cuenta" style="font-size:13px;opacity:.75;"></span><button type="button" class="btn sm" id="tabla-inv-cerrar" style="width:auto;">Cerrar</button></div><div style="font-size:12px;opacity:.75;margin-bottom:6px;">Escribe en el cuadro de cada columna para filtrar. Toca un título para ordenar. Toca un renglón para abrir la unidad.</div><div id="tabla-inv" style="flex:1;min-height:0;"></div>`;
+    document.body.appendChild(ov);
+    $("#tabla-inv-cerrar").onclick = ()=>{ ov.hidden = true; ov.style.display = "none"; document.body.style.overflow = ""; };
+  }
+  ov.hidden = false; ov.style.display = "flex"; document.body.style.overflow = "hidden";
+  $("#tabla-inv").innerHTML = `<div style="padding:20px;opacity:.8;">Cargando la tabla…</div>`;
+  const T = await cargarLib("tabla", 15000);
+  if(!T){ $("#tabla-inv").innerHTML = `<div style="padding:20px;">No se pudo cargar la tabla (se necesita internet la primera vez).</div>`; return; }
+  const enc = foundRecordKeys(), bs = bajaKeySet();
+  const datos = State.recordsList.map((r, i)=>{
+    const k = r.sheetName + "|" + r.rowIdx;
+    return { i, estado: enc.has(k) ? "✅ Encontrado" : bs.has(k) ? "⬇️ Baja" : "⏳ Pendiente", hoja: r.sheetName || "", vin: r.vin || "", modelo: r.type || "", color: r.color || "", placa: r.plate || "", orden: r.order || "" };
+  });
+  const filtroTexto = { headerFilter: "input", headerFilterPlaceholder: "filtrar…" };
+  try{ if(_tablaInv){ _tablaInv.destroy(); } }catch(e){}
+  _tablaInv = new T("#tabla-inv", {
+    data: datos, layout: "fitDataStretch", height: "100%", index: "i", placeholder: "Sin unidades con ese filtro",
+    keybindings: false,   // atajos de teclado de la tabla: no se usan en el teléfono y truenan con el autollenado
+
+    columns: [
+      { title: "Estado", field: "estado", headerFilter: "list", headerFilterParams: { values: { "": "Todos", "✅ Encontrado": "Encontrado", "⏳ Pendiente": "Pendiente", "⬇️ Baja": "Baja" } }, width: 130 },
+      Object.assign({ title: "Hoja", field: "hoja" }, filtroTexto),
+      Object.assign({ title: "VIN", field: "vin" }, filtroTexto),
+      Object.assign({ title: "Modelo", field: "modelo" }, filtroTexto),
+      Object.assign({ title: "Color", field: "color" }, filtroTexto),
+      Object.assign({ title: "Placa", field: "placa" }, filtroTexto),
+      Object.assign({ title: "Orden", field: "orden" }, filtroTexto)
+    ]
+  });
+  const cuenta = ()=>{ try{ $("#tabla-inv-cuenta").textContent = `${_tablaInv.getDataCount("active")} de ${datos.length}`; }catch(e){} };
+  _tablaInv.on("dataFiltered", ()=> setTimeout(cuenta, 0));
+  _tablaInv.on("tableBuilt", cuenta);
+  _tablaInv.on("rowClick", (e, row)=>{
+    const r = State.recordsList[row.getData().i]; if(!r) return;
+    $("#tabla-inv-cerrar").click();
+    openValidationModalForRecord(r.vin, r.sheetName, r.rowIdx);
+  });
+}
+document.addEventListener("click", (e)=>{ if(e.target.closest && e.target.closest("#btn-tabla-inv")) abrirTablaInventario(); });
+// v5.5: festejo al completar un conteo (canvas-confetti)
+async function celebrarConteo(){
+  toast("🎉 ¡Conteo completo! Ya se encontraron todas las unidades.", 4000);
+  try{ csVibrate("ok"); }catch(e){}
+  if(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const cf = await cargarLib("confeti", 3000); if(!cf) return;
+  const colores = ["#00a66e", "#ffd23f", "#ffffff", "#3fa7ff"];
+  cf({ particleCount: 140, spread: 80, origin: { y: 0.7 }, colors: colores, zIndex: 99999 });
+  setTimeout(()=> cf({ particleCount: 80, angle: 60, spread: 60, origin: { x: 0, y: 0.8 }, colors: colores, zIndex: 99999 }), 250);
+  setTimeout(()=> cf({ particleCount: 80, angle: 120, spread: 60, origin: { x: 1, y: 0.8 }, colors: colores, zIndex: 99999 }), 400);
+}
 function updateStats(){
   const total = State.recordsList.length;
   // Encontradas = unidades del Excel que tienen su registro (igual que salen en el Excel exportado).
@@ -9553,6 +9740,12 @@ function updateStats(){
   $("#st-total").textContent = total;
   $("#st-found").textContent = found;
   $("#st-pending").textContent = pending;
+  try{ const bt = $("#btn-tabla-inv"); if(bt) bt.hidden = !total; }catch(e){}
+  // v5.5: confeti cuando se termina el conteo (pasa de "faltan" a 0 mientras se cuenta; no al abrir uno ya terminado)
+  try{
+    if(total > 0 && pending === 0 && found > 0 && window.__pendAntes > 0 && window.__pendArchivo === State.fileName) celebrarConteo();
+    window.__pendAntes = pending; window.__pendArchivo = State.fileName;
+  }catch(e){}
   try{ renderStExtra(); }catch(e){}
   try{ renderUndoAddRow(); }catch(e){}
   try{ renderPace(); }catch(e){}
@@ -10257,6 +10450,40 @@ document.body.addEventListener("click",(e)=>{
   openValidationModal(btn.getAttribute("data-editnf"), "BÚSQUEDA MANUAL");
 });
 
+// ---------- v5.5: búsqueda que perdona errores (uFuzzy) ----------
+// Si lo escrito no coincide exacto, se buscan las unidades más parecidas por modelo, color, VIN, placa u orden:
+// "sentr 236" encuentra el Sentra que termina en 236; "PWV713" o "PVW713E" encuentran la placa PWV713E.
+let _ufIdx = null, _ufSig = "";
+function ufIndice(){
+  const L = State.recordsList, sig = L.length + "|" + ((L[0] || {}).vin || "") + "|" + ((L[L.length - 1] || {}).vin || "");
+  if(_ufIdx && _ufSig === sig) return _ufIdx;
+  const hay = L.map(r=> [r.type, r.color, r.vin, r.plate, r.order, r.sheetName].filter(Boolean).join(" ").toUpperCase());
+  _ufIdx = { hay, recs: L }; _ufSig = sig;
+  return _ufIdx;
+}
+async function sugerirParecidos(rawQ, resArea){
+  const UF = await cargarLib("ufuzzy", 3000);
+  if(!UF || !State.recordsList.length) return;
+  const q = String(rawQ || "").toUpperCase().replace(/[^A-Z0-9Ñ ]/g, " ").replace(/\s+/g, " ").trim();
+  if(q.length < 3) return;
+  const { hay, recs } = ufIndice();
+  let idxs = null, info = null, order = null;
+  try{
+    const uf = new UF({ intraMode: 1, intraIns: 1, intraSub: 1, intraTrn: 1, intraDel: 1, interIns: Infinity });
+    [idxs, info, order] = uf.search(hay, q, 0, 1e3);
+    // Sin resultados: se prueba cada palabra aparte (un VIN o placa escrito pegado con error)
+    if((!idxs || !idxs.length) && !/\s/.test(q) && q.length >= 5){ [idxs, info, order] = uf.search(hay, q.slice(0, Math.ceil(q.length / 2)) + " " + q.slice(Math.ceil(q.length / 2)), 0, 1e3); }
+  }catch(e){ return; }
+  if(!idxs || !idxs.length) return;
+  if($("#home-search").value.trim() !== rawQ) return;            // ya escribieron otra cosa
+  const lista = (order ? order.map(i=> info.idx[i]) : idxs).slice(0, 5).map(i=> recs[i]);
+  const vistos = new Set(), unicos = lista.filter(r=> !vistos.has(r.vin) && vistos.add(r.vin));
+  const box = document.createElement("div");
+  box.className = "result"; box.style.borderColor = "var(--warn, #ffb020)";
+  box.innerHTML = `<div class="meta" style="font-weight:700;margin-bottom:6px;">🔎 ¿Quisiste decir…?</div>` + unicos.map((r, k)=> `<button type="button" class="btn sm ghost" data-uf="${k}" style="display:block;width:100%;text-align:left;margin-top:6px;"><b>${escapeHtml(r.type || "Unidad")}</b> · ${escapeHtml(r.color || "")}<br><span style="font-size:12px;opacity:.8;">VIN …${escapeHtml(String(r.vin || "").slice(-8))}${r.plate ? " · Placa " + escapeHtml(r.plate) : ""} · ${escapeHtml(r.sheetName || "")}</span></button>`).join("");
+  resArea.prepend(box);
+  box.querySelectorAll("[data-uf]").forEach(b=> b.addEventListener("click", ()=>{ const r = unicos[Number(b.dataset.uf)]; openValidationModalForRecord(r.vin, r.sheetName, r.rowIdx); }));
+}
 // Buscar hasta que la persona deje de escribir 300 ms (no en cada letra)
 function gwDebounce(fn, ms = 300){ let t = null; return function(...a){ clearTimeout(t); t = setTimeout(()=> fn.apply(this, a), ms); }; }
 $("#home-search").addEventListener("input", gwDebounce((e)=>{
@@ -10305,6 +10532,7 @@ $("#home-search").addEventListener("input", gwDebounce((e)=>{
     renderResultSizeControls(resArea);
     $("#btn-not-found-search").addEventListener("click", () => openValidationModal(rawQ, "BÚSQUEDA MANUAL"));
     $("#btn-repuve-link-search").addEventListener("click", () => openRepuveLinkModal(rawQ));
+    sugerirParecidos(rawQ, resArea);   // v5.5: "¿Quisiste decir…?" aunque esté mal escrito
     return;
   }
 
@@ -12262,7 +12490,7 @@ $("#btn-export").addEventListener("click", async ()=>{
   status.textContent = "Preparando archivo Excel maestro...";
 
   try {
-    const zip = new JSZip();
+    const zip = nuevoZip();
     const outWb = XLSX.utils.book_new();
 
     // Unidades FUERA DE INVENTARIO: van debajo de la hoja de su mismo inventario (Nuevos con Nuevos,
@@ -12916,6 +13144,17 @@ async function shrinkPhoto(blob, maxSide = PHOTO_MAX_SIDE, quality = PHOTO_QUALI
   let src = blob;
   try{ if(typeof File !== "undefined" && blob instanceof File) src = new Blob([await blob.arrayBuffer()], { type: blob.type || "image/jpeg" }); }
   catch(e){ console.warn("No se pudo leer la foto de la cámara:", e); return blob; }
+  // v5.5: primero el compresor libre (browser-image-compression): trabaja aparte de la pantalla y
+  // respeta si la foto se tomó de lado. Si no carga, se usa la forma de antes.
+  if(src.size > PHOTO_SHRINK_OVER || !/jpe?g/i.test(src.type || "")){
+    try{
+      const ic = await cargarLib("compresor", 4000);
+      if(ic){
+        const out = await ic(src, { maxWidthOrHeight: maxSide, initialQuality: quality, fileType: "image/jpeg", maxSizeMB: 0.7, useWebWorker: true, libURL: LIBS.compresor[0] });
+        if(out && out.size > 0 && out.size < src.size) return new Blob([out], { type: "image/jpeg" });
+      }
+    }catch(e){ console.warn("Compresor libre falló; se usa el de antes", e); }
+  }
   let url = null;
   try{
     url = URL.createObjectURL(src);
@@ -15431,7 +15670,7 @@ $("#btn-export-parts")?.addEventListener("click", async ()=>{
 
   if(State.partPhotos.size > 0){
     // Hay fotos: se empaqueta el Excel + las fotos en un .zip, igual que en vehículos.
-    const zip = new JSZip();
+    const zip = nuevoZip();
     zip.file(zipSafeName(`${name}.xlsx`), excelBuffer);
     const photoFolder = zip.folder("Evidencias_Fotograficas");
     const usedP = new Set();
@@ -18762,6 +19001,7 @@ function photoKeysForVin(vin){
 }
 function photoCountForVin(vin){ return photoKeysForVin(vin).length; }
 async function deletePhotoFromDB(key){
+  try{ const dx = await fotosDexie(); if(dx){ await dx.table(PHOTO_STORE).delete(key); return; } }catch(e){}
   try{
     const db = await openPhotoDB();
     await new Promise((res)=>{ const tx = db.transaction(PHOTO_STORE, "readwrite"); tx.objectStore(PHOTO_STORE).delete(key); tx.oncomplete = ()=> res(true); tx.onerror = ()=> res(false); });
@@ -18789,11 +19029,59 @@ function renderModalPhotos(){
     st.style.color = pend ? "var(--txt-dim)" : "var(--ok)";
   }
 }
+// ---------- v5.5: fecha, hora y lugar de la foto (exifr) ----------
+// Prueba de que el auto estaba ahí: se lee de la foto cuándo y dónde se tomó (si el teléfono lo guardó) y se
+// imprime en una franja abajo. Si la foto no trae fecha, se pone la hora en que se agregó.
+async function fotoDatos(file){
+  const out = { fecha: null, lat: null, lon: null };
+  try{
+    const ex = await cargarLib("exifr", 4000);
+    if(ex){
+      const d = await ex.parse(file, { tiff: true, exif: true, gps: true, pick: ["DateTimeOriginal", "CreateDate", "latitude", "longitude"] });
+      if(d){
+        const f = d.DateTimeOriginal || d.CreateDate;
+        if(f instanceof Date && !isNaN(f)) out.fecha = f;
+        if(isFinite(d.latitude) && isFinite(d.longitude) && (d.latitude || d.longitude)){ out.lat = d.latitude; out.lon = d.longitude; }
+      }
+    }
+  }catch(e){}
+  if(!out.fecha) out.fecha = new Date();
+  return out;
+}
+async function fotoSello(blob, datos, etiqueta){
+  if(!blob || !datos) return blob;
+  const url = URL.createObjectURL(blob);
+  try{
+    const img = await new Promise((res, rej)=>{ const im = new Image(); im.onload = ()=> res(im); im.onerror = rej; im.src = url; });
+    const w = img.naturalWidth, h = img.naturalHeight; if(!w || !h) return blob;
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const g = c.getContext("2d"); g.drawImage(img, 0, 0);
+    const f = datos.fecha, p2 = (n)=> String(n).padStart(2, "0");
+    let txt = `📷 ${p2(f.getDate())}/${p2(f.getMonth() + 1)}/${f.getFullYear()} ${p2(f.getHours())}:${p2(f.getMinutes())}`;
+    if(datos.lat != null) txt += `  📍 ${datos.lat.toFixed(5)}, ${datos.lon.toFixed(5)}`;
+    if(etiqueta) txt += `  · ${etiqueta}`;
+    const fs = Math.max(14, Math.round(Math.min(w, h) * 0.034)), pad = Math.round(fs * 0.5);
+    g.font = `600 ${fs}px system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif`;
+    const tw = Math.min(w - pad * 2, g.measureText(txt).width);
+    g.fillStyle = "rgba(0,0,0,.55)"; g.fillRect(0, h - fs - pad * 2, tw + pad * 2, fs + pad * 2);
+    g.fillStyle = "#fff"; g.textBaseline = "middle"; g.fillText(txt, pad, h - pad - fs / 2, w - pad * 2);
+    const out = await new Promise(res=> c.toBlob(res, "image/jpeg", 0.85));
+    c.width = c.height = 0;
+    return (out && out.size) ? out : blob;
+  }catch(e){ return blob; }
+  finally{ URL.revokeObjectURL(url); }
+}
 function addModalPhoto(file){
   if(!file) return;
   if(modalPhotos.length >= PHOTO_MAX_PER_UNIT){ toastError(`Máximo ${PHOTO_MAX_PER_UNIT} fotos por unidad.`); return; }
   const item = { id: ++modalPhotoSeq, label: modalPhotoType, file, url: URL.createObjectURL(file), ready: false, blob: null };
-  item.promise = shrinkPhoto(file).then(b=>{
+  // v5.5: la fecha, hora y lugar se leen de la foto ORIGINAL (al achicarla se pierden) y se imprimen abajo
+  const datosP = fotoDatos(file);
+  item.promise = shrinkPhoto(file).then(async b=>{
+    let final = b || file;
+    try{ final = (await fotoSello(final, await datosP, item.label)) || final; }catch(e){}
+    return final;
+  }).then(b=>{
     item.blob = b || file; item.ready = true;
     if(item.blob !== file){ try{ URL.revokeObjectURL(item.url); }catch(e){} item.url = URL.createObjectURL(item.blob); }
     renderModalPhotos();
@@ -23375,10 +23663,12 @@ function plateIndex(){
 }
 function plateCandidates(text){
   const out = new Set();
-  String(text || "").toUpperCase().split(/\n+/).forEach(line=>{
+  // v5.4: una placa trae letras Y números ("MEXICO", "PARTICULAR" o "NISSAN" ya no cuentan como placa)
+  const esP = (c)=> c.length >= 4 && c.length <= 9 && /[A-Z]/.test(c) && /\d/.test(c);
+  String(text || "").toUpperCase().replace(/日/g, "E").split(/\n+/).forEach(line=>{
     const joined = line.replace(/[^A-Z0-9]/g, "");
-    if(joined.length >= 4 && joined.length <= 9) out.add(joined);
-    line.split(/\s+/).forEach(tk=>{ const c = tk.replace(/[^A-Z0-9]/g, ""); if(c.length >= 4 && c.length <= 9) out.add(c); });
+    if(esP(joined)) out.add(joined);
+    line.split(/\s+/).forEach(tk=>{ const c = tk.replace(/[^A-Z0-9]/g, ""); if(esP(c)) out.add(c); });
   });
   return [...out];
 }
@@ -23460,8 +23750,63 @@ async function getPlateWorkers(){
   plateArrancar2();
   return plateWorker2 ? [w1, plateWorker2] : [w1];   // si el 2º aún no está listo, no se espera
 }
-// Deja listo el lector antes de que se necesite (descarga y arranque son lo que más tarda)
-function platePrewarm(){ try{ getPlateWorker().then(plateArrancar2).catch(()=>{}); }catch(e){} }
+// ---- v5.4: lector nuevo de placas (PaddleOCR), en vivo y aparte de la pantalla (carpeta placas-v1) ----
+// Lee lo que ve la cámara sin tener que acomodar la placa en el recuadro. Si no carga (teléfono viejo o sin
+// internet la primera vez), se usa el lector anterior (Tesseract).
+let paddleW = null, paddleEstado = null, paddlePrepP = null, paddleSeq = 0;
+const paddlePend = new Map();
+function paddleCrear(){
+  if(paddleW) return paddleW;
+  if(typeof Worker === "undefined" || typeof OffscreenCanvas === "undefined" || typeof createImageBitmap === "undefined") throw new Error("sin_soporte");
+  paddleW = new Worker("placas-v1/placas-worker.mjs", { type: "module" });
+  paddleW.onmessage = (e)=>{ const m = e.data || {}; const p = paddlePend.get(m.id); if(!p) return; paddlePend.delete(m.id); clearTimeout(p.t); m.ok ? p.res(m) : p.rej(new Error(m.error || "error")); };
+  paddleW.onerror = ()=>{
+    paddlePend.forEach(p=>{ clearTimeout(p.t); p.rej(new Error("worker")); }); paddlePend.clear();
+    try{ paddleW.terminate(); }catch(_){} paddleW = null; paddlePrepP = null; paddleEstado = "fallo";
+  };
+  return paddleW;
+}
+function paddlePedir(msg, transfer, ms){
+  return new Promise((res, rej)=>{
+    let w; try{ w = paddleCrear(); }catch(e){ rej(e); return; }
+    const id = ++paddleSeq;
+    const t = setTimeout(()=>{ paddlePend.delete(id); rej(new Error("tiempo")); }, ms);
+    paddlePend.set(id, { res, rej, t });
+    w.postMessage(Object.assign({ id }, msg), transfer || []);
+  });
+}
+function paddlePreparar(){
+  if(paddleEstado === "listo") return Promise.resolve(true);
+  if(!paddlePrepP){
+    paddleEstado = "cargando";
+    paddlePrepP = paddlePedir({ tipo: "preparar" }, [], 120000).then(()=>{ paddleEstado = "listo"; return true; }, ()=>{ paddleEstado = "fallo"; paddlePrepP = null; return false; });
+  }
+  return paddlePrepP;
+}
+async function paddleLeer(c){
+  const bmp = await createImageBitmap(c);
+  const m = await paddlePedir({ tipo: "leer", bitmap: bmp }, [bmp], 15000);
+  return m.textos || [];
+}
+// Lo que se manda al lector: casi todo el visor (no solo el recuadro amarillo), hasta 960 px de ancho
+function grabPlateFrame(){
+  const vw = video.videoWidth, vh = video.videoHeight; if(!vw || !vh) return null;
+  const frame = $("#cam-frame").getBoundingClientRect(); if(!frame.width || !frame.height) return null;
+  const scale = Math.max(frame.width / vw, frame.height / vh);
+  const offX = (vw * scale - frame.width) / 2, offY = (vh * scale - frame.height) / 2;
+  const sx = (frame.width * 0.04 + offX) / scale, sy = (frame.height * 0.18 + offY) / scale;
+  const sw = Math.min(vw - Math.max(0, sx), (frame.width * 0.92) / scale), sh = Math.min(vh - Math.max(0, sy), (frame.height * 0.64) / scale);
+  const W = Math.min(960, Math.round(sw)), H = Math.max(60, Math.round(W * sh / sw));
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  c.getContext("2d").drawImage(video, Math.max(0, sx), Math.max(0, sy), sw, sh, 0, 0, W, H);
+  return c;
+}
+// Deja listo el lector antes de que se necesite (descarga y arranque son lo que más tarda).
+// Primero el nuevo; el anterior solo si el nuevo no se pudo preparar.
+function platePrewarm(){
+  try{ paddlePreparar().then(ok=>{ if(!ok){ try{ getPlateWorker().catch(()=>{}); }catch(e){} } }); }
+  catch(e){ try{ getPlateWorker().catch(()=>{}); }catch(_){} }
+}
 let plateRun = 0;
 function platePanel(html){ const p = $("#plate-panel"); if(!p) return; if(html == null){ p.hidden = true; p.innerHTML = ""; return; } p.innerHTML = html; p.hidden = false; }
 function plateMode(on){ $("#cam-frame").classList.toggle("plate-mode", !!on); if(!on) platePanel(null); }
@@ -23475,13 +23820,11 @@ async function readPlate(){
   const run = ++plateRun;
   scanBusy = true;                         // pausa la lectura de códigos mientras se lee la placa
   plateMode(true);
-  const reading = (extra)=>{ platePanel(`<div><b>Leyendo placa…</b>${extra || ""}</div><div style="font-size:13px;opacity:.8;margin-top:2px;">Pon la placa dentro del recuadro amarillo, de frente, cerca y sin reflejos.</div><div class="pp-row" style="margin-top:8px;"><button type="button" id="pp-cancel">Cancelar</button></div>`); $("#pp-cancel").onclick = ()=> stopPlate(); };
+  let ayuda = "Pon la placa dentro del recuadro amarillo, de frente, cerca y sin reflejos.";
+  const reading = (extra, titulo)=>{ platePanel(`<div><b>${titulo || "Leyendo placa…"}</b>${extra || ""}</div><div style="font-size:13px;opacity:.8;margin-top:2px;">${ayuda}</div><div class="pp-row" style="margin-top:8px;"><button type="button" id="pp-cancel">Cancelar</button></div>`); $("#pp-cancel").onclick = ()=> stopPlate(); };
   reading();
   const hasPlates = plateIndex().size > 0;
   if(!hasPlates) toast("Tu Excel no trae columna de placas: se buscará lo que se lea.", 3500);
-  let workers;
-  try{ workers = await getPlateWorkers(); }
-  catch(e){ if(run !== plateRun) return; stopPlate(); toastError("La lectura de placas necesita internet la primera vez (para bajar el lector)."); return; }
   const seen = new Map(), votes = new Map();
   const TRIES = 6;                         // lecturas en total (v5.2: antes 8); con dos lectores van de dos en dos
   // Una lectura con forma de placa (5 a 8, letras y números) que sale igual dos veces ya es confiable
@@ -23507,6 +23850,38 @@ async function readPlate(){
     }
     return false;
   };
+  const mejor = ()=> [...seen.entries()].sort((a, b)=> (b[1] - a[1]) || (b[0].length - a[0].length))[0];
+  // v5.4: lector nuevo en vivo. Lee cuadro tras cuadro hasta encontrar la placa (máximo 15 s).
+  let usarViejo = true;
+  if(paddleEstado !== "fallo" || !paddlePrepP){
+    if(paddleEstado !== "listo") reading("", "Preparando el lector de placas…");
+    const pd = paddleEstado === "listo" ? true : await Promise.race([paddlePreparar(), new Promise(r=> setTimeout(()=> r(null), 12000))]);
+    if(run !== plateRun) return;
+    if(pd === true){
+      usarViejo = false;
+      ayuda = "Apunta a la placa, de frente y sin reflejos. No hace falta acomodarla en el recuadro.";
+      reading("", "Leyendo placa en vivo…");
+      const fin = Date.now() + 15000;
+      while(run === plateRun && scanActive && Date.now() < fin){
+        const c = grabPlateFrame(); if(!c){ await new Promise(r=> setTimeout(r, 150)); continue; }
+        let textos = null;
+        try{ textos = await paddleLeer(c); }catch(e){ textos = null; }
+        if(run !== plateRun) return;
+        if(!textos){ usarViejo = true; break; }          // el lector nuevo falló: sigue el anterior
+        const txt = textos.join("\n");
+        if(procesar(txt)) return;
+        const best = mejor();
+        if(best && best[1] >= 2 && pareceP(best[0]) && !votes.size) break;
+        const vivo = plateCandidates(txt)[0] || (best && best[0]) || "";
+        reading(vivo ? `<div class="pp-read">${escapeHtml(vivo)}</div>` : "", "Leyendo placa en vivo…");
+      }
+    }
+  }
+  if(usarViejo){
+  ayuda = "Pon la placa dentro del recuadro amarillo, de frente, cerca y sin reflejos.";
+  let workers;
+  try{ workers = await getPlateWorkers(); }
+  catch(e){ if(run !== plateRun) return; stopPlate(); toastError("La lectura de placas necesita internet la primera vez (para bajar el lector)."); return; }
   let hechas = 0;
   while(hechas < TRIES && run === plateRun && scanActive){
     // si el 2º lector ya terminó de arrancar, se suma
@@ -23520,6 +23895,7 @@ async function readPlate(){
     // v5.2: si no está en el inventario pero ya se leyó igual 2 veces, no se siguen gastando intentos
     if(best && best[1] >= 2 && pareceP(best[0]) && !votes.size) break;
     reading(best ? ` <span style="font-size:13px;opacity:.8;">lectura ${hechas} de ${TRIES}</span><div class="pp-read">${escapeHtml(best[0])}</div>` : ` <span style="font-size:13px;opacity:.8;">lectura ${hechas} de ${TRIES}</span>`);
+  }
   }
   if(run !== plateRun) return;
   const sugg = [...votes.entries()].sort((a, b)=> (a[1].best - b[1].best) || (b[1].hits - a[1].hits)).slice(0, 3).map(x=> x[0]);
@@ -23552,11 +23928,34 @@ $("#btn-cam-start")?.addEventListener("click", ()=>{
 let platePrewarmHecho = false;
 setInterval(()=>{
   if(platePrewarmHecho || document.visibilityState !== "visible") return;
-  if(State.appMode !== "autos" || !State.recordsList.length || !window.Tesseract) return;
+  if(State.appMode !== "autos" || !State.recordsList.length) return;
   try{ if(typeof isLauncherOpen === "function" && isLauncherOpen()) return; }catch(e){}
   platePrewarmHecho = true;
   (window.requestIdleCallback || ((f)=> setTimeout(f, 1500)))(()=> platePrewarm());
 }, 4000);
+
+// ---------- v5.4: pantalla siempre encendida mientras se cuenta ----------
+// El teléfono no se apaga mientras la cámara está prendida o hubo actividad (tocar, escanear) en los últimos
+// 10 minutos con un inventario abierto. Si lo dejan olvidado, se vuelve a apagar solo.
+let wakeLockObj = null, ultimaActividad = Date.now();
+["pointerdown", "keydown"].forEach(ev=> document.addEventListener(ev, ()=>{ ultimaActividad = Date.now(); }, { passive: true, capture: true }));
+function pantallaDebeSeguir(){
+  if(document.visibilityState !== "visible") return false;
+  if(scanActive) return true;
+  try{ if(typeof isLauncherOpen === "function" && isLauncherOpen()) return false; }catch(e){}
+  const hayInventario = (State.recordsList && State.recordsList.length) || (State.parts && State.parts.items && State.parts.items.length);
+  return !!hayInventario && Date.now() - ultimaActividad < 10 * 60 * 1000;
+}
+async function revisarPantalla(){
+  if(!("wakeLock" in navigator)) return;
+  const debe = pantallaDebeSeguir();
+  try{
+    if(debe && !wakeLockObj){ wakeLockObj = await navigator.wakeLock.request("screen"); wakeLockObj.addEventListener("release", ()=>{ wakeLockObj = null; }); }
+    else if(!debe && wakeLockObj){ const w = wakeLockObj; wakeLockObj = null; await w.release(); }
+  }catch(e){ wakeLockObj = null; }
+}
+document.addEventListener("visibilitychange", revisarPantalla);
+setInterval(revisarPantalla, 15000);
 
 
 // ---------- (35) Revisar las críticas antes de firmar ----------
@@ -29166,7 +29565,7 @@ $("#orph-close")?.addEventListener("click", ()=> $("#modal-orphans").classList.r
 
   /* ---------------- 3. VERSIÓN (abajo del selector) ---------------- */
   // OJO al publicar: subir este número Y el de version.json (publicar-github\version.json) al mismo valor.
-  var VERSION_WEB = "5.3", FECHA_WEB = "16-dic-2026";
+  var VERSION_WEB = "5.5", FECHA_WEB = "16-dic-2026";
   W.__wittVersion = VERSION_WEB;
   try{
     var inner = $("#app-launcher .launcher-inner");

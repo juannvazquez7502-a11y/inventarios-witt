@@ -1,0 +1,5 @@
+﻿Lector de placas de la app (carpeta placas-v1)
+
+- paddle-placas.mjs: ppu-paddle-ocr 6.12.0 (MIT, PT Perkasa Pilar Utama) y ONNX Runtime Web 1.31.1 (MIT, Microsoft), empaquetados juntos.
+- det.ort, rec.ort, dict.txt: modelos PP-OCRv6 tiny de PaddleOCR (Apache-2.0, PaddlePaddle), convertidos por el proyecto ppu-paddle-ocr-models.
+- El motor de ONNX Runtime (archivo .wasm) se descarga de cdn.jsdelivr.net la primera vez y queda guardado en el teléfono.

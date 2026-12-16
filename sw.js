@@ -49,7 +49,9 @@ self.addEventListener("fetch", (e)=>{
   }
 
   // Herramientas (Excel, PDF, ZIP, lector de códigos, letras): de la copia guardada, y si no, de internet.
-  if(LIB_HOSTS.test(url.hostname)){
+  // v5.4: el lector de placas (carpeta placas-v1) también se guarda, para leer placas sin señal.
+  // Si un día cambia, se sube en otra carpeta (placas-v2) y la copia vieja deja de usarse.
+  if(LIB_HOSTS.test(url.hostname) || (url.origin === self.location.origin && /\/(placas|herramientas)-v\d+\//.test(url.pathname))){
     e.respondWith((async ()=>{
       const c = await caches.open(CACHE);
       const hit = await c.match(req);
