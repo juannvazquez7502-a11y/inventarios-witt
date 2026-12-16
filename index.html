@@ -5910,6 +5910,16 @@ html.witt-cam-completa #toast{bottom:calc(210px + env(safe-area-inset-bottom)) !
 #witt-camcompleta .wcc-r[aria-pressed="true"] svg{background:#46dbb5;color:#00382f;}
 #witt-camcompleta button:active{scale:.94;}
 #witt-camcompleta button:focus-visible{outline:2px solid #fff;outline-offset:2px;}
+/* v4.7 · Placa a pantalla completa: el cuadro de la placa (leyendo, sugerencias, corregir) quedaba DEBAJO de
+   Normal/Continuo/Placa y Escribir/Foto/Voz: se juntaban y no se podía tocar ni escribir la placa.
+   Mientras ese cuadro está abierto se esconden esos ajustes (el cuadro trae su propio Cancelar), y el cuadro
+   sube por encima del teclado del teléfono al escribir. */
+#witt-camcompleta:has(#plate-panel:not([hidden])) .wcc-abajo{display:none !important;}
+#witt-camcompleta #cam-frame .plate-panel{z-index:8 !important;left:12px !important;right:12px !important;
+  bottom:calc(14px + env(safe-area-inset-bottom) + var(--wcc-teclado,0px)) !important;max-height:calc(100% - 96px - env(safe-area-inset-top));overflow:auto;}
+#witt-camcompleta #cam-frame.plate-mode .cam-hint{display:none !important;}
+html.witt-cam-completa:has(#plate-panel:not([hidden])) #toast{top:calc(84px + env(safe-area-inset-top)) !important;bottom:auto !important;}
+#witt-camcompleta .plate-panel input{font-size:20px;}
 
 /* v2.5 · tarjeta en UNA sola pieza: la foto ocupa toda la tarjeta y abajo se oscurece poco a poco (sin franja ni línea),
    y el nombre va encima de ese degradado. Antes la foto era el 80 % y abajo había otro cuadro: parecían 2 recuadros. */
@@ -6481,8 +6491,8 @@ html.witt-hoyo-negro #app-launcher .witt-curva{ opacity:0 !important; }
           <button type="button" class="ios-row" id="btn-zones"><span class="ios-ico" style="--ic:#ff9500;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 3 6.5v13L9 17l6 2.5 6-2.5v-13L15 6.5Z"/><path d="M9 4v13"/><path d="M15 6.5v13"/></svg></span><span class="ios-label">Faltantes por zona</span><span class="ios-chev"></span></button>
           <button type="button" class="ios-row" id="btn-models"><span class="ios-ico" style="--ic:#af52de;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17h14"/><path d="M6.5 17 8 11.5A2 2 0 0 1 10 10h4a2 2 0 0 1 2 1.5l1.5 5.5"/><circle cx="8" cy="17.5" r="1.6"/><circle cx="16" cy="17.5" r="1.6"/><path d="M3 21h18"/></svg></span><span class="ios-label">Resumen por modelo y color</span><span class="ios-chev"></span></button>
           <button type="button" class="ios-row" id="btn-offline-prep"><span class="ios-ico" style="--ic:#34c759;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="m7.5 9.5 4.5 4.5 4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></span><span class="ios-label">Preparar para bodega sin señal<span class="ios-detail" id="offline-prep-detail"></span></span><span class="ios-chev"></span></button>
-          <input type="file" id="file-input-add" accept=".xlsx,.xls" hidden />
-          <button type="button" class="ios-row " id="btn-add-more-excel"><span class="ios-ico" style="--ic:#34c759;"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg></span><span class="ios-label">Agregar otro Excel</span><span class="ios-chev"></span></button>
+          <input type="file" id="file-input-add" accept=".xlsx,.xlsm,.xls,.csv,.txt" multiple hidden />
+          <button type="button" class="ios-row " id="btn-add-more-excel"><span class="ios-ico" style="--ic:#34c759;"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg></span><span class="ios-label">Agregar otro Excel o CSV</span><span class="ios-chev"></span></button>
           <button type="button" class="ios-row" id="btn-undo-add-excel" style="display:none;"><span class="ios-ico" style="--ic:#ff9500;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></span><span class="ios-label"><span><span id="undo-add-label">Deshacer el último Excel</span><br><small style="color:var(--txt-dim);font-size:12.5px;" id="undo-add-sub"></small></span></span><span class="ios-chev"></span></button>
         </div>
         <div class="ios-list" style="margin-top:14px;">
@@ -6532,13 +6542,13 @@ html.witt-hoyo-negro #app-launcher .witt-curva{ opacity:0 !important; }
       <h3>Cargar inventario</h3>
       <div id="drop" class="drop">
         <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="var(--accent2)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-        <p>Arrastra tu archivo .xlsx aquí o toca el botón</p>
+        <p>Arrastra tus archivos Excel o CSV aquí (uno o varios) o toca el botón</p>
       </div>
       <button class="btn" id="btn-load">
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/></svg>
-        Cargar Excel Maestro
+        Cargar Excel o CSV
       </button>
-      <input type="file" id="file-input" accept=".xlsx,.xls" hidden />
+      <input type="file" id="file-input" accept=".xlsx,.xlsm,.xls,.csv,.txt" multiple hidden />
     </div>
 
   </section>
@@ -6638,7 +6648,7 @@ html.witt-hoyo-negro #app-launcher .witt-curva{ opacity:0 !important; }
       <h3>Cargar refacciones</h3>
       <p class="hint" style="margin-top:0;">Carga el Excel del sistema de refacciones (No de Parte, Descripción, Existencia, Precio, Costo). Los números de parte se guardan tal cual, con ceros a la izquierda incluidos.</p>
       <div class="drop" id="parts-drop">
-        <input type="file" id="parts-file-input" accept=".xlsx,.xls,.csv" hidden />
+        <input type="file" id="parts-file-input" accept=".xlsx,.xlsm,.xls,.csv,.txt" multiple hidden />
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="width:34px;height:34px;margin:0 auto;display:block;color:var(--accent2);"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="M3.27 6.96 12 12.01l8.73-5.05"/><path d="M12 22.08V12"/></svg>
         <p>Toca para elegir el Excel de refacciones</p>
       </div>
@@ -7322,6 +7332,18 @@ html.witt-hoyo-negro #app-launcher .witt-curva{ opacity:0 !important; }
     <div class="btn-row" style="margin-top:14px;">
       <button type="button" class="btn sm ghost" id="addx-cancel" style="flex:1;">Cancelar</button>
       <button type="button" class="btn sm" id="addx-ok" style="flex:1.4;">Agregar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-bg" id="modal-csvnom" style="z-index:58;">
+  <div class="modal" role="dialog" aria-labelledby="csvnom-title">
+    <h3 id="csvnom-title">Nombre de cada CSV</h3>
+    <p class="hint" style="margin:0 2px 8px;">El CSV no trae nombre de hoja. Escribe cómo quieres que se llame en la app (por ejemplo «UNIDADES NUEVAS» o «FNE»).</p>
+    <div id="csvnom-list"></div>
+    <div class="btn-row" style="margin-top:14px;">
+      <button type="button" class="btn sm ghost" id="csvnom-cancel" style="flex:1;">Cancelar</button>
+      <button type="button" class="btn sm" id="csvnom-ok" style="flex:1.4;">Continuar</button>
     </div>
   </div>
 </div>
@@ -8304,15 +8326,15 @@ setInterval(()=>{ if(isLauncherOpen()) renderLauncher(); }, 3000);
 // ============ FIN SELECTOR DE MODO ============
 
 $("#btn-load").addEventListener("click",()=>$("#file-input").click());
-$("#file-input").addEventListener("change",e=>{ if(e.target.files[0]) handleFile(e.target.files[0]); });
+$("#file-input").addEventListener("change",e=>{ const fs = [...(e.target.files || [])]; e.target.value = ""; if(fs.length) invSubir(fs, "maestro"); });
 
 const drop=$("#drop");
 ["dragenter","dragover"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add("over");}));
 ["dragleave","drop"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove("over");}));
-drop.addEventListener("drop",e=>{ const f=e.dataTransfer.files[0]; if(f) handleFile(f); });
+drop.addEventListener("drop",e=>{ const fs=[...(e.dataTransfer.files || [])]; if(fs.length) invSubir(fs, "maestro"); });
 
 $("#btn-add-more-excel").addEventListener("click", ()=>$("#file-input-add").click());
-$("#file-input-add").addEventListener("change", e=>{ if(e.target.files[0]) handleAdditionalFile(e.target.files[0]); e.target.value=""; });
+$("#file-input-add").addEventListener("change", e=>{ const fs = [...(e.target.files || [])]; e.target.value=""; if(fs.length) invSubir(fs, "agregar"); });
 
 // Sube otro Excel y lo combina con el que ya está cargado, SIN tocar el formato:
 // - Si el nuevo archivo trae una hoja con el mismo nombre que ya existe, se le pegan
@@ -8763,16 +8785,142 @@ function resetActiveSession(){
   renderLocationUI();
 }
 
-function handleFile(file){
-  if(!/\.(xlsx|xls)$/i.test(file.name)){ toast("Archivo no válido. Usa .xlsx"); return; }
+// ============ v4.7 · Subir Excel o CSV, uno o varios a la vez ============
+// Vehículos acepta .xlsx/.xlsm/.xls y .csv/.txt. Se pueden elegir varios archivos juntos:
+// - Cargar inventario: el primero es el maestro y los demás se le suman (mismas reglas que "Agregar Excel").
+// - Agregar Excel: se muestra la vista previa de cada archivo, uno tras otro.
+// El CSV no trae nombre de hoja: antes de leerlo se pide cómo se llamará en la app.
+const INV_FILE_RX = /\.(xlsx|xlsm|xls|csv|txt)$/i;
+function invEsCsv(f){ return /\.(csv|txt)$/i.test(f && f.name || ""); }
+function invSinExt(n){ return String(n || "").replace(/\.[^.]+$/, ""); }
+function invNombreHoja(n){
+  // Reglas de Excel para nombres de hoja: sin : \ / ? * [ ] y máximo 31 letras.
+  return String(n || "").replace(/[:\\\/\?\*\[\]]/g, " ").replace(/\s+/g, " ").trim().slice(0, 31);
+}
+function invTextoCsv(buf){
+  let txt = new TextDecoder("utf-8").decode(buf);
+  if(txt.indexOf("�") >= 0){ try{ txt = new TextDecoder("windows-1252").decode(buf); }catch(e){} }   // SIA exporta en ANSI
+  return txt.replace(/^﻿/, "");
+}
+function invSeparadorCsv(txt){
+  const l1 = (txt.split(/\r?\n/).find(l=> l.trim()) || "");
+  const n = (s)=> l1.split(s).length - 1;
+  const t = n("\t"), p = n(";"), c = n(",");
+  return (t > p && t > c) ? "\t" : (p > c ? ";" : ",");
+}
+// Lee un archivo y regresa el libro (Excel tal cual; CSV como una hoja con el nombre elegido).
+function invLeerArchivo(file, nombreCsv){
+  return new Promise((resolve, reject)=>{
+    const rd = new FileReader();
+    rd.onerror = ()=> reject(rd.error || new Error("lectura"));
+    rd.onload = ()=>{
+      try{
+        const buf = new Uint8Array(rd.result);
+        if(invEsCsv(file)){
+          const txt = invTextoCsv(buf);
+          // raw: el texto se queda como viene (fechas d/m/aaaa y ceros a la izquierda no se alteran)
+          const wb = XLSX.read(txt, { type:"string", FS: invSeparadorCsv(txt), raw:true });
+          const viejo = wb.SheetNames[0], nuevo = invNombreHoja(nombreCsv) || invNombreHoja(invSinExt(file.name)) || "Hoja1";
+          if(viejo && viejo !== nuevo){ wb.Sheets[nuevo] = wb.Sheets[viejo]; delete wb.Sheets[viejo]; wb.SheetNames[0] = nuevo; }
+          resolve(wb);
+        } else resolve(XLSX.read(buf, { type:"array", cellDates:true }));
+      }catch(e){ reject(e); }
+    };
+    rd.readAsArrayBuffer(file);
+  });
+}
+// Ventana para nombrar cada CSV. Regresa Map(archivo -> nombre) o null si se cancela.
+function invPedirNombres(csvs){
+  return new Promise((resolve)=>{
+    const m = $("#modal-csvnom"), list = $("#csvnom-list");
+    if(!m || !list){ resolve(new Map(csvs.map(f=> [f, invNombreHoja(invSinExt(f.name))]))); return; }
+    list.innerHTML = csvs.map((f, i)=> `<div class="addx-sheet" style="display:block;">
+        <div class="nm" style="white-space:normal;">${escapeHtml(f.name)}<small>Nombre de la hoja en la app</small></div>
+        <input type="text" data-csvnom="${i}" maxlength="31" autocomplete="off" value="${escapeHtml(invNombreHoja(invSinExt(f.name)))}" style="width:100%;box-sizing:border-box;margin-top:8px;min-height:44px;padding:10px 12px;border-radius:12px;background:var(--g-card,var(--card));color:var(--g-ink,var(--txt));box-shadow:inset 0 0 0 1px var(--sep,rgba(127,127,127,.3));font:600 16px/1.2 var(--font,inherit);">
+      </div>`).join("");
+    const cerrar = (val)=>{ m.classList.remove("show"); $("#csvnom-ok").onclick = null; $("#csvnom-cancel").onclick = null; resolve(val); };
+    $("#csvnom-cancel").onclick = ()=> cerrar(null);
+    $("#csvnom-ok").onclick = ()=>{
+      const out = new Map(), usados = new Set();
+      const ins = [...list.querySelectorAll("[data-csvnom]")];
+      for(const inp of ins){
+        const f = csvs[+inp.getAttribute("data-csvnom")];
+        let nm = invNombreHoja(inp.value) || invNombreHoja(invSinExt(f.name)) || "Hoja";
+        if(usados.has(nm.toLowerCase())){ inp.focus(); toastError(`Dos CSV no pueden llamarse igual («${nm}»).`, 3500); return; }
+        usados.add(nm.toLowerCase()); out.set(f, nm);
+      }
+      cerrar(out);
+    };
+    m.classList.add("show");
+    setTimeout(()=>{ const a = list.querySelector("input"); if(a){ try{ a.focus(); a.select(); }catch(e){} } }, 250);
+  });
+}
+// Cola de "Agregar Excel" cuando se eligen varios: una vista previa tras otra.
+let invColaAgregar = [];
+function invSiguienteAgregar(){
+  const sig = invColaAgregar.shift();
+  if(!sig) return;
+  const resto = invColaAgregar.length;
+  openAddExcelPreview(sig.wb, sig.nombre);
+  try{ if(resto || sig.total > 1) $("#addx-file").textContent = `${sig.nombre} · archivo ${sig.total - resto} de ${sig.total}`; }catch(e){}
+}
+$("#addx-cancel")?.addEventListener("click", ()=> setTimeout(invSiguienteAgregar, 380));
+$("#addx-ok")?.addEventListener("click", ()=> setTimeout(invSiguienteAgregar, 380));
+
+async function invSubir(lista, modo){
+  const files = [...(lista || [])].filter(Boolean);
+  const malos = files.filter(f=> !INV_FILE_RX.test(f.name)), buenos = files.filter(f=> INV_FILE_RX.test(f.name));
+  if(malos.length) toastError(`No se puede leer ${malos.map(f=> "«" + f.name + "»").join(", ")}: usa Excel (.xlsx, .xls) o CSV.`, 5000);
+  if(!buenos.length) return;
+  if(modo === "agregar"){
+    if(Object.keys(State.sheetsMeta).length === 0){ toast("Primero carga un Excel maestro."); return; }
+    if(State.cloud.inventoryId && !cloudIsAdmin()){
+      const owner = (State.cloud.members || []).find(m=> m.role === "owner");
+      toastError(`En el inventario compartido solo el administrador${owner && owner.display_name ? " (" + owner.display_name + ")" : ""} puede agregar otro Excel. Pídeselo: en cuanto lo agregue, te llega solo.`, 6500);
+      return;
+    }
+  }
+  const csvs = buenos.filter(invEsCsv);
+  let nombres = new Map();
+  if(csvs.length){ nombres = await invPedirNombres(csvs); if(!nombres) return; }
+  const libros = [];
+  for(const f of buenos){
+    try{ libros.push({ f, wb: await invLeerArchivo(f, nombres.get(f)), nombre: invEsCsv(f) ? (nombres.get(f) || invSinExt(f.name)) : f.name }); }
+    catch(err){ console.error(err); toastError(`No se pudo leer «${f.name}».`, 4500); }
+  }
+  if(!libros.length) return;
+  // Un reporte de auditoría no es inventario: de ese solo se leen sus comentarios.
+  const auditorias = libros.filter(x=> { try{ return isAuditWorkbook(x.wb); }catch(e){ return false; } });
+  const inv = libros.filter(x=> auditorias.indexOf(x) < 0);
+  auditorias.forEach(x=>{
+    if(State.recordsList.length || inv.length){
+      setTimeout(()=>{ try{ const res = auditImportCommentsFromWorkbook(x.wb); (res.read ? toast : toastError)(`«${x.f.name}» es un reporte de auditoría (tu inventario no se cambió). ` + auditImportSummary(res), 4500); renderAuditEntry(); if(isAuditOpen()) renderAudit(); }catch(_){} }, inv.length ? 1500 : 0);
+    } else toastError("Ese Excel es un reporte de auditoría. Primero carga el inventario y después sus comentarios desde Exportar → Auditoría interna.", 5000);
+  });
+  if(!inv.length) return;
+  if(modo === "agregar"){
+    invColaAgregar = invColaAgregar.concat(inv.map(x=> ({ wb: x.wb, nombre: x.nombre, total: inv.length })));
+    if(!$("#modal-addx").classList.contains("show")) invSiguienteAgregar();
+    return;
+  }
+  // Cargar inventario: el primero es el maestro; los demás se suman a él.
+  const [primero, ...demas] = inv;
+  if(!cargarMaestroWb(primero.wb, primero.nombre)) return;
+  if(!demas.length) return;
+  const antes = State.recordsList.length;
+  demas.forEach(x=>{ try{ mergeWorkbookIntoSession(x.wb, x.nombre); }catch(e){ console.error(e); toastError(`No se pudo sumar «${x.nombre}».`, 4500); } });
+  const nuevas = State.recordsList.length - antes;
+  setTimeout(()=> toast(`✅ ${inv.length} archivos cargados: ${State.recordsList.length} unidades (${nuevas} de los archivos sumados).`, 5000), 600);
+}
+function handleFile(file){ if(file) invSubir([file], "maestro"); }
+
+// Carga un libro ya leído como inventario maestro. Regresa true si quedó cargado.
+function cargarMaestroWb(wb, fileName){
   const prevFileName = State.fileName, prevInd = $("#active-sheet-ind").innerHTML;
-  State.fileName=file.name;
+  State.fileName = fileName;
   $("#active-sheet-ind").innerHTML='<div class="skeleton"></div>';
-  const reader=new FileReader();
-  reader.onload=(e)=>{
+  {
     try{
-      const data=new Uint8Array(e.target.result);
-      const wb=XLSX.read(data,{type:"array",cellDates:true});
       if(isAuditWorkbook(wb)){
         // Un reporte de auditoría no es un inventario: no se reemplaza nada, solo se leen sus comentarios.
         State.fileName = prevFileName; $("#active-sheet-ind").innerHTML = prevInd;
@@ -8781,7 +8929,7 @@ function handleFile(file){
           (res.read ? toast : toastError)("Reporte de auditoría detectado (tu inventario no se cambió). " + auditImportSummary(res), 4500);
           try{ renderAuditEntry(); }catch(_){}
         } else toastError("Ese Excel es un reporte de auditoría. Primero carga el inventario y después sus comentarios desde Exportar → Auditoría interna.", 5000);
-        return;
+        return false;
       }
       State.workbook=wb;
       parseWorkbook(wb);
@@ -8789,12 +8937,13 @@ function handleFile(file){
       let auditMsg = "";
       try{ const res = auditImportCommentsFromWorkbook(wb); if(res.changed) auditMsg = ` · ${res.changed} comentario(s) de auditoría cargados`; }catch(_){}
       toast("¡Inventario indexado y guardado con éxito!" + auditMsg);
+      return Object.keys(State.sheetsMeta).length > 0;
     }catch(err){
-      console.error(err); toastError("Error al procesar el archivo Excel");
+      console.error(err); toastError("Error al procesar el archivo");
       $("#active-sheet-ind").textContent="Error al leer el archivo.";
+      return false;
     }
-  };
-  reader.readAsArrayBuffer(file);
+  }
 }
 
 // Analiza las filas crudas (AOA) de UNA hoja y detecta encabezados/columnas + registros.
@@ -14157,26 +14306,44 @@ $("#btn-parts-blank")?.addEventListener("click", ()=>{
 });
 
 $("#parts-drop")?.addEventListener("click", ()=>$("#parts-file-input").click());
-$("#parts-file-input")?.addEventListener("change", (e)=>{
-  const file = e.target.files[0];
-  if(!file) return;
-  const reader = new FileReader();
-  reader.onload = (ev)=>{
-    try{
-      const data = new Uint8Array(ev.target.result);
-      const wb = XLSX.read(data, {type:"array", cellDates:true, raw:true});
-      const items = parsePartsWorkbook(wb);
-      if(items.length===0){ toastError("No se reconoció ninguna pieza en ese Excel."); return; }
-      State.parts = { fileName: file.name, items };
-      State.partFound = new Map();
-      savePartsData();
-      savePartsFound();
-      renderPartsScreen();
-      toast(`✅ Refacciones cargadas: ${items.length} piezas.`);
-    }catch(err){ console.error(err); toastError("Error al leer el Excel de refacciones."); }
-  };
-  reader.readAsArrayBuffer(file);
+// v4.7: uno o varios archivos (Excel o CSV). Si la misma pieza viene en dos archivos, se suma su existencia
+// (y su importe) en un solo renglón, porque el conteo se lleva por número de parte.
+$("#parts-file-input")?.addEventListener("change", async (e)=>{
+  const files = [...(e.target.files || [])];
   e.target.value = "";
+  if(!files.length) return;
+  const malos = files.filter(f=> !INV_FILE_RX.test(f.name)), buenos = files.filter(f=> INV_FILE_RX.test(f.name));
+  if(malos.length) toastError(`No se puede leer ${malos.map(f=> "«" + f.name + "»").join(", ")}: usa Excel (.xlsx, .xls) o CSV.`, 5000);
+  const porParte = new Map(), items = [], usados = [];
+  let juntadas = 0;
+  for(const file of buenos){
+    let lista = [];
+    try{
+      let wb;
+      if(invEsCsv(file)) wb = await invLeerArchivo(file);
+      else wb = await new Promise((res, rej)=>{ const rd = new FileReader(); rd.onerror = ()=> rej(rd.error); rd.onload = ()=>{ try{ res(XLSX.read(new Uint8Array(rd.result), {type:"array", cellDates:true, raw:true})); }catch(x){ rej(x); } }; rd.readAsArrayBuffer(file); });
+      lista = parsePartsWorkbook(wb);
+    }catch(err){ console.error(err); toastError(`Error al leer «${file.name}».`, 4500); continue; }
+    if(!lista.length){ toastError(`No se reconoció ninguna pieza en «${file.name}».`, 4500); continue; }
+    usados.push(file.name);
+    lista.forEach(it=>{
+      const k = normPart(it.partNumber);
+      const ya = porParte.get(k);
+      if(!ya){ porParte.set(k, it); items.push(it); return; }
+      juntadas++;
+      ya.exis = (Number(ya.exis) || 0) + (Number(it.exis) || 0);
+      if(it.importe != null || ya.importe != null) ya.importe = (Number(ya.importe) || 0) + (Number(it.importe) || 0);
+      if(it.location && String(ya.location || "").split(" / ").indexOf(it.location) < 0) ya.location = ya.location ? ya.location + " / " + it.location : it.location;
+      if(!ya.description && it.description) ya.description = it.description;
+    });
+  }
+  if(!items.length){ if(buenos.length) toastError("No se reconoció ninguna pieza en esos archivos."); return; }
+  State.parts = { fileName: usados.join(" + "), items };
+  State.partFound = new Map();
+  savePartsData();
+  savePartsFound();
+  renderPartsScreen();
+  toast(`✅ Refacciones cargadas: ${items.length} piezas${usados.length > 1 ? ` de ${usados.length} archivos` : ""}${juntadas ? ` (${juntadas} repetida${juntadas === 1 ? "" : "s"} se sumaron)` : ""}.`, 4500);
 });
 
 $("#btn-clear-parts")?.addEventListener("click", ()=>{
@@ -28614,7 +28781,7 @@ $("#orph-close")?.addEventListener("click", ()=> $("#modal-orphans").classList.r
 
   /* ---------------- 3. VERSIÓN (abajo del selector) ---------------- */
   // OJO al publicar: subir este número Y el de version.json (publicar-github\version.json) al mismo valor.
-  var VERSION_WEB = "4.6", FECHA_WEB = "25-nov-2026";
+  var VERSION_WEB = "4.7", FECHA_WEB = "16-dic-2026";
   W.__wittVersion = VERSION_WEB;
   try{
     var inner = $("#app-launcher .launcher-inner");
@@ -30102,6 +30269,25 @@ $("#orph-close")?.addEventListener("click", ()=> $("#modal-orphans").classList.r
   W.__wittCajaHabilitada = function(){ return habilitada; };
   var arrancar = function(){ marcarLogo(); aplicarModo(modo); };
   if(D.readyState === "loading") D.addEventListener("DOMContentLoaded", arrancar); else arrancar();
+})();
+</script>
+<script>
+/* v4.7 · Placa a pantalla completa: al escribir la placa, el cuadro sube por encima del teclado del teléfono.
+   (En Chrome de Android el teclado tapa lo que está pegado abajo de la pantalla.) */
+(function(){
+  var W = window, D = document, vv = W.visualViewport;
+  if(!vv) return;
+  var ajustar = function(){
+    var capa = D.getElementById("witt-camcompleta"); if(!capa) return;
+    var panel = D.getElementById("plate-panel");
+    var abierto = panel && !panel.hidden && D.documentElement.classList.contains("witt-cam-completa");
+    var tapa = abierto ? Math.max(0, Math.round(W.innerHeight - vv.height - vv.offsetTop)) : 0;
+    if(tapa < 60) tapa = 0;                                  // barras del navegador, no es teclado
+    capa.style.setProperty("--wcc-teclado", tapa + "px");
+  };
+  vv.addEventListener("resize", ajustar); vv.addEventListener("scroll", ajustar);
+  D.addEventListener("focusin", function(e){ if(e.target && e.target.id === "pp-input") setTimeout(ajustar, 300); });
+  D.addEventListener("focusout", function(e){ if(e.target && e.target.id === "pp-input") setTimeout(ajustar, 300); });
 })();
 </script>
 </body>
