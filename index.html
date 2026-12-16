@@ -9034,6 +9034,41 @@ function invReporteFne(txt){
   });
   return { aoa, unidades: filas.length, conSaldo: filas.filter(f=> /SALDO/i.test(f.seccion)).length, enc: invEncabezadoSia(lines, hdrIdx) };
 }
+// ---------- v5.1 · Reporte "UNIDADES NUEVAS" de SIA (nautc2100): solo autos ----------
+// Al final trae subtotales y una tabla de resumen por línea (Linea, Cant, NACIONAL, IMPORTADO, DEMO) que la app
+// confundía con unidades. Se dejan solo: el encabezado de SIA, los títulos de sección (IMPORTADO, TRADICIONAL…)
+// con su renglón de encabezado, y los renglones que traen un VIN.
+function invEsReporteNuevas(txt){
+  const t = String(txt || "").slice(0, 6000);
+  return /Num\.?\s*Serie/i.test(t) && /TpoAuto|Tipo de Unidad/i.test(t) && /(nautc2100|UNIDADES NUEVAS)/i.test(t) && !/ESTATUS_INVENTARIO/i.test(t);   // no un Excel ya exportado por la app
+}
+function invSoloAutosNuevas(txt){
+  if(!invEsReporteNuevas(txt)) return null;
+  const lines = String(txt).replace(/^﻿/, "").split(/\r?\n/);
+  const FS = invSeparadorCsv(txt);
+  const celdas = (l)=> l.split(FS).map(s=> s.replace(/^"|"$/g, "").trim());
+  const esEnc = (l)=> /Num\.?\s*Serie/i.test(l) && /Inven|TpoAuto|Tipo de Unidad/i.test(l);
+  const h0 = lines.findIndex(esEnc); if(h0 < 0) return null;
+  // el encabezado de SIA llega hasta el primer renglón vacío o el primer título de sección
+  const out = [], quitados = { totales: 0, resumen: 0 };
+  let autos = 0, enResumen = false;
+  lines.forEach((l, i)=>{
+    const c = celdas(l), llenas = c.filter(Boolean);
+    if(i < h0){ out.push(l); return; }
+    if(esEnc(l)){ out.push(l); enResumen = false; return; }
+    if(c.some(looksLikeVin)){ out.push(l); autos++; enResumen = false; return; }
+    if(!llenas.length){ return; }
+    if(llenas.length === 1 && /^[A-ZÁÉÍÓÚÑ ]{3,40}$/.test(llenas[0]) && !/^(TOTAL|COUNT)$/i.test(llenas[0])){
+      // título de sección, solo si debajo viene su encabezado de autos
+      const sig = lines.slice(i + 1, i + 4).find(x=> x && x.trim());
+      if(sig && esEnc(sig)){ out.push(""); out.push(l); return; }
+    }
+    if(/^\s*,?\s*Linea\b/i.test(l) || enResumen){ enResumen = true; quitados.resumen++; return; }
+    quitados.totales++;
+  });
+  if(!autos) return null;
+  return { texto: out.join("\n"), autos, quitados, FS };
+}
 function invLibroFne(txt, nombre){
   const r = invReporteFne(txt); if(!r) return null;
   return invLibroSia(r, nombre, "FNE");
@@ -9052,8 +9087,11 @@ function invLeerArchivo(file, nombreCsv){
           if(wbU){ resolve(wbU); return; }
           const wbF = invLibroFne(txt, nombreCsv || "FNE");                // v4.9: FNE con "entregadas con saldo" → tabla limpia
           if(wbF){ resolve(wbF); return; }
+          // v5.1: Unidades Nuevas de SIA → solo autos (sin totales ni tabla de resumen)
+          const sn = invSoloAutosNuevas(txt);
+          const txtUsar = sn ? sn.texto : txt;
           // raw: el texto se queda como viene (fechas d/m/aaaa y ceros a la izquierda no se alteran)
-          const wb = XLSX.read(txt, { type:"string", FS: invSeparadorCsv(txt), raw:true });
+          const wb = XLSX.read(txtUsar, { type:"string", FS: invSeparadorCsv(txt), raw:true });
           const viejo = wb.SheetNames[0], nuevo = invNombreHoja(nombreCsv) || invNombreHoja(invSinExt(file.name)) || "Hoja1";
           if(viejo && viejo !== nuevo){ wb.Sheets[nuevo] = wb.Sheets[viejo]; delete wb.Sheets[viejo]; wb.SheetNames[0] = nuevo; }
           resolve(wb);
@@ -9065,6 +9103,10 @@ function invLeerArchivo(file, nombreCsv){
               const csvTxt = XLSX.utils.sheet_to_csv(wb.Sheets[wb.SheetNames[0]], { rawNumbers:true });
               if(invEsReporteUsadas(csvTxt)){ const wbU = invLibroUsadas(csvTxt, wb.SheetNames[0]); if(wbU){ resolve(wbU); return; } }
               if(invEsReporteFne(csvTxt)){ const wbF = invLibroFne(csvTxt, wb.SheetNames[0]); if(wbF){ resolve(wbF); return; } }
+              if(invEsReporteNuevas(csvTxt)){
+                const sn = invSoloAutosNuevas(csvTxt);
+                if(sn){ const w2 = XLSX.read(sn.texto, { type:"string", FS:",", raw:true }); const n0 = wb.SheetNames[0]; const w3 = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(w3, w2.Sheets[w2.SheetNames[0]], n0); resolve(w3); return; }
+              }
             }
           }catch(e){ console.warn("usadas xlsx", e); }
           resolve(wb);
@@ -9141,6 +9183,8 @@ async function invSubir(lista, modo){
         const r = invReporteUsadas(t);
         if(r){ info.set(f, { nota: `Reporte de Unidades Usadas de SIA: se acomoda en columnas y conserva su encabezado (${uds(r.unidades)})`, nombre: "SEMINUEVOS" }); continue; }
         const q = invReporteFne(t);
+        const sn = invSoloAutosNuevas(t);
+        if(sn){ info.set(f, { nota: `Reporte de Unidades Nuevas de SIA: quedan solo los autos (${uds(sn.autos)}); se quitan los totales y la tabla de resumen` }); continue; }
         if(q) info.set(f, { nota: `Reporte FNE de SIA: se acomoda en columnas y conserva su encabezado (${uds(q.unidades)}, ${q.conSaldo} entregada${q.conSaldo === 1 ? "" : "s"} con saldo)` });
       }catch(e){}
     }
@@ -9328,6 +9372,8 @@ function parseSheetRows(name, rows, overrides){
     // Filtra filas basura (encabezados repetidos, texto como "IMPORTADO", "DEMO", etc.):
     // un VIN/número de serie real siempre trae al menos un dígito.
     if(!vin || vin.length < 4 || !/\d/.test(vin)) continue;
+    // v5.1: un importe (ej. 11595644.30 de una tabla de resumen) no es una unidad
+    if(/^\s*-?[\d,]*\.\d{1,2}\s*$/.test(String(rawSerie))) continue;
 
     const tC = sec ? sec.typeCol : typeCol, cC = sec ? sec.colorCol : colorCol, pC = sec ? sec.plateCol : plateCol, oC = sec ? sec.orderCol : orderCol;
     let vehicleType = cellTxt(row, tC) || "Unidad General";
@@ -17546,6 +17592,7 @@ function auditImportCommentsFromWorkbook(wb){
       const row = rows[r] || [];
       const vin = norm(row[vCol]);
       if(!vin || vin.length < 4 || !/\d/.test(vin)) continue;
+      if(/^\s*-?[\d,]*\.\d{1,2}\s*$/.test(String(row[vCol]))) continue;   // un importe no es una unidad
       const text = String(row[nCol] == null ? "" : row[nCol]).replace(/\s+/g, " ").trim().slice(0, 500);
       if(!text) continue;
       res.read++;
@@ -29044,7 +29091,7 @@ $("#orph-close")?.addEventListener("click", ()=> $("#modal-orphans").classList.r
 
   /* ---------------- 3. VERSIÓN (abajo del selector) ---------------- */
   // OJO al publicar: subir este número Y el de version.json (publicar-github\version.json) al mismo valor.
-  var VERSION_WEB = "5.0", FECHA_WEB = "16-dic-2026";
+  var VERSION_WEB = "5.1", FECHA_WEB = "16-dic-2026";
   W.__wittVersion = VERSION_WEB;
   try{
     var inner = $("#app-launcher .launcher-inner");
