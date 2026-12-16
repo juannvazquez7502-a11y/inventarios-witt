@@ -16741,6 +16741,35 @@ setInterval(()=>{
     if(Date.now() - h.lastAutoTry > wait) connAuto(k);
   });
 }, 15000);
+// v5.2 · Revisión ligera de que este teléfono tenga lo mismo que la nube. En el celular el aviso en vivo a
+// veces se pierde (pasó: un teléfono con 69 encontrados + 9 fuera y otro con 70 + 8, y la nube con 70 + 9).
+// Cada ~45 s se cuentan los registros de la nube por estado (consulta muy chica); si no cuadran con los de
+// este teléfono, o hay algo sin subir, se hace la sincronización completa.
+let syncCheckBusy = false, syncCheckLast = 0;
+setInterval(async ()=>{
+  if(syncCheckBusy) return;
+  try{
+    if(document.visibilityState !== "visible" || navigator.onLine === false) return;
+    if(State.appMode !== "autos" || !State.cloud || !State.cloud.inventoryId || reconcileLocks.vehicles) return;
+    if(Date.now() - syncCheckLast < 40000) return;
+    syncCheckBusy = true; syncCheckLast = Date.now();
+    const sb = await cloudEnsureClient(); if(!sb) return;
+    const iid = State.cloud.inventoryId;
+    const cnt = async (st)=>{
+      const { count, error } = await withTimeout(sb.from("inventory_logs").select("id", { count: "exact", head: true }).eq("inventory_id", iid).eq("status", st), 10000);
+      if(error) throw error; return count || 0;
+    };
+    const [f, o, b] = await Promise.all([cnt("ENCONTRADO"), cnt("NO_ENCONTRADO"), cnt("BAJA")]);
+    if(iid !== State.cloud.inventoryId) return;
+    const pend = new Set(State.pendingDeletes || []);
+    const loc = (st)=> State.sessionLogs.filter(l=> l.status === st && l.cloud_synced === true && !pend.has(l.cloud_id)).length;
+    const sinSubir = State.sessionLogs.some(l=> l.cloud_synced !== true);
+    if(sinSubir || f !== loc("ENCONTRADO") || o !== loc("NO_ENCONTRADO") || b !== loc("BAJA")){
+      await reconcileVehiclesWithCloud({ prune: true });
+    }
+  }catch(e){ console.warn("revisión de sincronía", e); }
+  finally{ syncCheckBusy = false; }
+}, 15000);
 // Al volver a la app después de tener el teléfono bloqueado: se revisa el canal en vivo y,
 // si estuvo fuera un buen rato, se baja lo que registró el equipo mientras tanto.
 let connHiddenAt = 0;
@@ -23395,7 +23424,7 @@ function grabPlateCanvas(binarize){
   const offX = (vw * scale - frame.width) / 2, offY = (vh * scale - frame.height) / 2;
   const sx = (frame.width * 0.08 + offX) / scale, sy = (frame.height * 0.30 + offY) / scale;
   const sw = (frame.width * 0.84) / scale, sh = (frame.height * 0.34) / scale;
-  const W = 900, H = Math.max(120, Math.round(W * sh / sw)), PAD = binarize ? 30 : 0;
+  const W = 640, H = Math.max(90, Math.round(W * sh / sw)), PAD = binarize ? 24 : 0;   // v5.2: 640 px (antes 900) → cada intento ~2x más rápido
   const c = document.createElement("canvas"); c.width = W + PAD * 2; c.height = H + PAD * 2;
   const g = c.getContext("2d", { willReadFrequently: true });
   g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
@@ -23414,7 +23443,25 @@ function grabPlateCanvas(binarize){
   return c;
 }
 // Se alternan filtros y modos de lectura: cada combinación acierta en placas distintas
-const PLATE_PASSES = [ { bin: true, psm: "11" }, { bin: false, psm: "6" }, { bin: true, psm: "6" }, { bin: false, psm: "11" } ];
+// v5.3: primero la más rápida (gris, bloque); con dos lectores, la 1ª vuelta ya prueba dos formas distintas
+const PLATE_PASSES = [ { bin: false, psm: "6" }, { bin: true, psm: "11" }, { bin: true, psm: "6" }, { bin: false, psm: "11" } ];
+// v5.3: segundo lector en paralelo, solo en teléfonos con procesador y memoria suficientes
+let plateWorker2P = null, plateWorker2 = null;
+// Medido: dos lectores a la vez compiten por el procesador y salen MÁS lentos (1.5–1.8 s contra 0.3 s con uno
+// ya preparado). Se deja apagado; el código queda por si un día conviene.
+function plateDosLectores(){ return false; }
+function plateArrancar2(){
+  if(plateWorker2P || !plateDosLectores() || !window.Tesseract) return;
+  plateWorker2P = Tesseract.createWorker("eng");
+  plateWorker2P.then(w=>{ plateWorker2 = w; }, ()=>{ plateWorker2P = null; });
+}
+async function getPlateWorkers(){
+  const w1 = await getPlateWorker();
+  plateArrancar2();
+  return plateWorker2 ? [w1, plateWorker2] : [w1];   // si el 2º aún no está listo, no se espera
+}
+// Deja listo el lector antes de que se necesite (descarga y arranque son lo que más tarda)
+function platePrewarm(){ try{ getPlateWorker().then(plateArrancar2).catch(()=>{}); }catch(e){} }
 let plateRun = 0;
 function platePanel(html){ const p = $("#plate-panel"); if(!p) return; if(html == null){ p.hidden = true; p.innerHTML = ""; return; } p.innerHTML = html; p.hidden = false; }
 function plateMode(on){ $("#cam-frame").classList.toggle("plate-mode", !!on); if(!on) platePanel(null); }
@@ -23432,20 +23479,22 @@ async function readPlate(){
   reading();
   const hasPlates = plateIndex().size > 0;
   if(!hasPlates) toast("Tu Excel no trae columna de placas: se buscará lo que se lea.", 3500);
-  let worker;
-  try{ worker = await getPlateWorker(); }
+  let workers;
+  try{ workers = await getPlateWorkers(); }
   catch(e){ if(run !== plateRun) return; stopPlate(); toastError("La lectura de placas necesita internet la primera vez (para bajar el lector)."); return; }
   const seen = new Map(), votes = new Map();
-  const TRIES = 8;
-  for(let attempt = 0; attempt < TRIES && run === plateRun && scanActive; attempt++){
-    const pass = PLATE_PASSES[attempt % PLATE_PASSES.length];
-    const c = grabPlateCanvas(pass.bin); if(!c){ await new Promise(r=> setTimeout(r, 300)); continue; }
-    let txt = "";
+  const TRIES = 6;                         // lecturas en total (v5.2: antes 8); con dos lectores van de dos en dos
+  // Una lectura con forma de placa (5 a 8, letras y números) que sale igual dos veces ya es confiable
+  const pareceP = (s)=> s.length >= 5 && s.length <= 8 && /[A-Z]/.test(s) && /\d/.test(s);
+  const leer = async (w, pass)=>{
+    const c = grabPlateCanvas(pass.bin); if(!c){ await new Promise(r=> setTimeout(r, 200)); return ""; }
     try{
-      await worker.setParameters({ tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", tessedit_pageseg_mode: pass.psm });
-      const r = await worker.recognize(c); txt = (r && r.data && r.data.text) || "";
-    }catch(e){}
-    if(run !== plateRun) return;
+      if(w.__psm !== pass.psm){ await w.setParameters({ tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", tessedit_pageseg_mode: pass.psm }); w.__psm = pass.psm; }
+      const r = await w.recognize(c); return (r && r.data && r.data.text) || "";
+    }catch(e){ return ""; }
+  };
+  // Procesa una lectura; regresa true si ya se abrió la unidad
+  const procesar = (txt)=>{
     const cands = plateCandidates(txt);
     cands.forEach(cd=> seen.set(cd, (seen.get(cd) || 0) + 1));
     const ranked = rankPlates(cands);
@@ -23454,11 +23503,23 @@ async function readPlate(){
     if(ranked.length){
       const [pl, d] = ranked[0], second = ranked[1] ? ranked[1][1] : 99;
       const v = votes.get(pl);
-      if(d === 0 || (d <= 1.5 && second - d >= 0.5) || (v.hits >= 2 && v.best <= 2 && second - v.best >= 0.5)){ finishPlate(pl, true); return; }
+      if(d === 0 || (d <= 1.5 && second - d >= 0.5) || (v.hits >= 2 && v.best <= 2 && second - v.best >= 0.5)){ finishPlate(pl, true); return true; }
     }
+    return false;
+  };
+  let hechas = 0;
+  while(hechas < TRIES && run === plateRun && scanActive){
+    // si el 2º lector ya terminó de arrancar, se suma
+    if(workers.length < 2 && plateWorker2) workers = workers.concat([plateWorker2]);
+    const vuelta = workers.slice(0, TRIES - hechas).map(w=>{ const pass = PLATE_PASSES[hechas++ % PLATE_PASSES.length]; return leer(w, pass); });
+    let abierta = false;
+    // cada lectura se revisa en cuanto termina (no se espera a la otra)
+    await new Promise(res=>{ let quedan = vuelta.length; vuelta.forEach(p=> p.then(txt=>{ if(!abierta && run === plateRun && procesar(txt)) abierta = true; if(--quedan === 0) res(); })); });
+    if(abierta || run !== plateRun) return;
     const best = [...seen.entries()].sort((a, b)=> (b[1] - a[1]) || (b[0].length - a[0].length))[0];
-    reading(best ? ` <span style="font-size:13px;opacity:.8;">intento ${attempt + 1} de ${TRIES}</span><div class="pp-read">${escapeHtml(best[0])}</div>` : ` <span style="font-size:13px;opacity:.8;">intento ${attempt + 1} de ${TRIES}</span>`);
-    await new Promise(r=> setTimeout(r, 250));
+    // v5.2: si no está en el inventario pero ya se leyó igual 2 veces, no se siguen gastando intentos
+    if(best && best[1] >= 2 && pareceP(best[0]) && !votes.size) break;
+    reading(best ? ` <span style="font-size:13px;opacity:.8;">lectura ${hechas} de ${TRIES}</span><div class="pp-read">${escapeHtml(best[0])}</div>` : ` <span style="font-size:13px;opacity:.8;">lectura ${hechas} de ${TRIES}</span>`);
   }
   if(run !== plateRun) return;
   const sugg = [...votes.entries()].sort((a, b)=> (a[1].best - b[1].best) || (b[1].hits - a[1].hits)).slice(0, 3).map(x=> x[0]);
@@ -23482,6 +23543,20 @@ function finishPlate(plate, known){
   handleDetectedCode(plate, "PLACA (lectura con cámara)");
 }
 $("#btn-plate")?.addEventListener("click", readPlate);
+// v5.2: el lector de placas se prepara en cuanto se abre la cámara (antes, hasta tocar "placa")
+$("#btn-cam-start")?.addEventListener("click", ()=>{
+  if(!State.recordsList.length) return;
+  setTimeout(platePrewarm, 1500);
+});
+// v5.3: y también en cuanto se está en Vehículos con inventario cargado (una sola vez por apertura de la app)
+let platePrewarmHecho = false;
+setInterval(()=>{
+  if(platePrewarmHecho || document.visibilityState !== "visible") return;
+  if(State.appMode !== "autos" || !State.recordsList.length || !window.Tesseract) return;
+  try{ if(typeof isLauncherOpen === "function" && isLauncherOpen()) return; }catch(e){}
+  platePrewarmHecho = true;
+  (window.requestIdleCallback || ((f)=> setTimeout(f, 1500)))(()=> platePrewarm());
+}, 4000);
 
 
 // ---------- (35) Revisar las críticas antes de firmar ----------
@@ -29091,7 +29166,7 @@ $("#orph-close")?.addEventListener("click", ()=> $("#modal-orphans").classList.r
 
   /* ---------------- 3. VERSIÓN (abajo del selector) ---------------- */
   // OJO al publicar: subir este número Y el de version.json (publicar-github\version.json) al mismo valor.
-  var VERSION_WEB = "5.1", FECHA_WEB = "16-dic-2026";
+  var VERSION_WEB = "5.3", FECHA_WEB = "16-dic-2026";
   W.__wittVersion = VERSION_WEB;
   try{
     var inner = $("#app-launcher .launcher-inner");
