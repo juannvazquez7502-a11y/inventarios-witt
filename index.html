@@ -8808,6 +8808,130 @@ function invSeparadorCsv(txt){
   const t = n("\t"), p = n(";"), c = n(",");
   return (t > p && t > c) ? "\t" : (p > c ? ";" : ",");
 }
+// ---------- v4.8 · Reporte "UNIDADES USADAS" de SIA (nautc2101), en CSV o en TXT de impresión ----------
+// Viene "feo": títulos de la agencia arriba, cada unidad en 2 renglones (el 2º es el costo financiero), subtotales
+// sueltos y, en el CSV, el tipo de unidad partido en varias celdas y el proveedor pegado al color. Se acomoda en
+// una tabla limpia: una unidad por renglón y cada dato en su columna.
+// En la impresión (TXT) los campos tienen ancho fijo: tipo 40, proveedor 25. El CSV conserva esos cortes cuando
+// el campo viene lleno, y con eso se separan tipo / proveedor / color.
+function invEsReporteUsadas(txt){
+  const t = String(txt || "").slice(0, 6000);
+  return /Num\.?\s*Serie/i.test(t) && /Tipo de Unidad/i.test(t) && /Proveedor/i.test(t) && /Exterior/i.test(t) && /(UNIDADES USADAS|nautc2101|Separ)/i.test(t);
+}
+function invReporteUsadas(txt){
+  if(!invEsReporteUsadas(txt)) return null;
+  const lines = String(txt).replace(/^﻿/, "").split(/\r?\n/);
+  const FECHA = /^\d{1,2}\/\d{1,2}\/\d{2,4}$/, ANIO = /^(19|20)\d{2}$/;
+  const esVin = (s)=> /^[A-HJ-NPR-Z0-9]{17}$/i.test(String(s || "").trim()) && looksLikeVin(s);
+  let hdrIdx = -1, tipoAt = -1, extAt = -1, seccion = "", agencia = "";
+  for(let i = 0; i < Math.min(lines.length, 30); i++){
+    const l = lines[i];
+    if(!agencia && /S\.?\s*A\.?\s*DE\s*C\.?\s*V/i.test(l)) agencia = l.replace(/^.*?(\S[^,]*S\.?\s*A\.?\s*DE\s*C\.?\s*V\.?).*$/i, "$1").trim();
+    if(/Num\.?\s*Serie/i.test(l) && /Tipo de Unidad/i.test(l)){ hdrIdx = i; tipoAt = l.indexOf("Tipo de Unidad"); extAt = l.indexOf("Exterior"); break; }
+  }
+  // Tipo / proveedor / color a partir del texto del medio
+  const partirMedio = (tokens)=>{
+    let tk = tokens.map(s=> String(s || "").trim()).filter(Boolean);
+    if(!tk.length) return { tipo: "", prov: "", color: "" };
+    let color = "", prov = "";
+    const ult = tk[tk.length - 1];
+    if(ult.length > 26 && ult[25] === " "){ prov = ult.slice(0, 25).trim(); color = ult.slice(26).trim(); tk = tk.slice(0, -1); }
+    else { color = ult; tk = tk.slice(0, -1); }
+    if(!prov){
+      const S = tk.join(" ");
+      // Tipo de 40 letras exactas: en el CSV queda pegado al proveedor en la misma celda
+      const inicioUlt = S.length - (tk.length ? tk[tk.length - 1].length : 0);
+      if(S.length > 41 && S[40] === " " && inicioUlt < 40){ return { tipo: S.slice(0, 40).trim(), prov: S.slice(41).trim(), color }; }
+      prov = tk.length > 1 ? tk[tk.length - 1] : ""; tk = tk.length > 1 ? tk.slice(0, -1) : tk;
+    }
+    return { tipo: tk.join(" ").trim(), prov, color };
+  };
+  // Lo que va después del año: marca, estatus, OP, costo, días, garantía
+  const partirCola = (tk)=>{
+    tk = tk.map(s=> String(s || "").trim()).filter(s=> s !== "");
+    const ic = tk.findIndex(s=> /^-?[\d,]+\.\d{2}$/.test(s));
+    if(ic < 1) return null;
+    const antes = tk.slice(0, ic), despues = tk.slice(ic + 1);
+    let op = "", separ = "", marca = "";
+    if(antes.length && /^\d+$/.test(antes[antes.length - 1])) op = antes.pop();
+    if(antes.length > 1) separ = antes.pop();
+    marca = antes.join(" ");
+    const dias = despues.find(s=> /^\d+$/.test(s)) || "";
+    const gar = despues.find(s=> /^(si|sí|no)$/i.test(s)) || "";
+    return { marca, separ, op, costo: Number(tk[ic].replace(/,/g, "")), dias: dias === "" ? "" : Number(dias), gar };
+  };
+  const unidades = [];
+  let ultima = null;
+  const inicio = hdrIdx >= 0 ? hdrIdx + 1 : 0;
+  for(let i = 0; i < lines.length; i++){
+    const raw = lines[i]; if(!raw || !raw.trim()) continue;
+    const plano = raw.trim();
+    // Título de sección (ej. "USADAS"): palabras en mayúsculas, sin números (puede venir antes del encabezado)
+    if(/^[A-ZÁÉÍÓÚÑ ]{3,40}$/.test(plano.replace(/,+$/, "")) && !/^(CIE|UNIDADES USADAS)$/.test(plano.replace(/,+$/, "").trim())){ seccion = plano.replace(/,+$/, "").trim(); continue; }
+    if(i < inicio) continue;
+    if(/^Costo\s+Finac/i.test(plano) || /^-{5,}/.test(plano)) continue;
+    const csv = raw.indexOf(",") >= 0 && !/\s{3,}/.test(raw.trim());
+    let tk = csv ? raw.split(",").map(s=> s.trim()) : null;
+    // Renglón de costo financiero (el 2º de cada unidad) o de subtotal
+    if(!/[A-Z0-9]{17}/i.test(raw)){
+      const nums = (csv ? tk : plano.split(/\s+/)).filter(s=> s !== "");
+      if(ultima && nums.length === 1 && /^-?[\d,]+\.\d{2}$/.test(nums[0]) && ultima.finac === ""){ ultima.finac = Number(nums[0].replace(/,/g, "")); }
+      continue;
+    }
+    let u = null;
+    if(csv){
+      const iv = tk.findIndex(esVin); if(iv < 1) continue;
+      let j = iv + 1; const fechas = [];
+      while(j < tk.length && (FECHA.test(tk[j]) || (tk[j] === "" && fechas.length < 2 && j === iv + 2))){ if(tk[j]) fechas.push(tk[j]); j++; }
+      let ia = -1; for(let k = tk.length - 1; k > j; k--){ if(ANIO.test(tk[k])){ ia = k; break; } }
+      if(ia < 0) continue;
+      const cola = partirCola(tk.slice(ia + 1)); if(!cola) continue;
+      const m = partirMedio(tk.slice(j, ia));
+      u = { inv: tk[0], ub: tk[1] || "", loc: tk.slice(2, iv).filter(Boolean).join(" "), vin: tk[iv].toUpperCase(), fc: fechas[0] || "", fa: fechas[1] || "", ...m, anio: tk[ia], ...cola };
+    } else {
+      const mv = raw.match(/[A-HJ-NPR-Z0-9]{17}/i); if(!mv || !looksLikeVin(mv[0])) continue;
+      const cab = raw.slice(0, mv.index).trim().split(/\s+/);
+      const rest = raw.slice(mv.index + 17);
+      const mf = rest.match(/^\s*(\d{1,2}\/\d{1,2}\/\d{2,4})?(?:\s+(\d{1,2}\/\d{1,2}\/\d{2,4}))?/);
+      const posMedio = mv.index + 17 + (mf ? mf[0].length : 0);
+      // año: el primero de 4 cifras después del color
+      const desdeColor = extAt > posMedio ? extAt : posMedio;
+      const ma = raw.slice(desdeColor).match(/\s((?:19|20)\d{2})\s+/);
+      if(!ma) continue;
+      const posAnio = desdeColor + ma.index;
+      const cola = partirCola(raw.slice(posAnio + ma[0].length).trim().split(/\s+/)); if(!cola) continue;
+      let tipo, prov, color;
+      if(tipoAt > 0 && extAt > tipoAt + 41 && posMedio <= tipoAt + 1){
+        tipo = raw.slice(tipoAt, tipoAt + 40).trim(); prov = raw.slice(tipoAt + 41, extAt).trim(); color = raw.slice(extAt, posAnio).trim();
+      } else {
+        const mm = partirMedio(raw.slice(posMedio, posAnio).trim().split(/\s{2,}/)); tipo = mm.tipo; prov = mm.prov; color = mm.color;
+      }
+      u = { inv: cab[0] || "", ub: cab[1] || "", loc: cab.slice(2).join(" "), vin: mv[0].toUpperCase(), fc: (mf && mf[1]) || "", fa: (mf && mf[2]) || "", tipo, prov, color, anio: ma[1], ...cola };
+    }
+    u.finac = ""; u.seccion = seccion;
+    unidades.push(u); ultima = u;
+  }
+  if(!unidades.length) return null;
+  const conArribo = unidades.some(u=> u.fa), conLoc = unidades.some(u=> u.loc), conFinac = unidades.some(u=> u.finac !== "" && u.finac !== 0);
+  const cols = [
+    ["No. inventario", u=> u.inv], ["Ubicación", u=> u.ub], conLoc ? ["Localización", u=> u.loc] : null, ["Num. Serie", u=> u.vin],
+    ["Fecha compra", u=> u.fc], conArribo ? ["Fecha arribo", u=> u.fa] : null, ["Tipo de unidad", u=> u.tipo], ["Color exterior", u=> u.color],
+    ["Año", u=> u.anio], ["Marca", u=> u.marca], ["Estatus", u=> u.separ], ["OP", u=> u.op], ["Costo", u=> u.costo], ["Días piso", u=> u.dias],
+    ["Garantía", u=> u.gar], conFinac ? ["Costo financiero", u=> u.finac] : null, ["Proveedor", u=> u.prov], ["Sección", u=> u.seccion]
+  ].filter(Boolean);
+  const aoa = [cols.map(c=> c[0])].concat(unidades.map(u=> cols.map(c=> { const v = c[1](u); return v == null ? "" : v; })));
+  return { aoa, unidades: unidades.length, agencia };
+}
+// Si el texto es el reporte de Usadas, regresa un libro ya acomodado; si no, null.
+function invLibroUsadas(txt, nombre){
+  const r = invReporteUsadas(txt); if(!r) return null;
+  const ws = XLSX.utils.aoa_to_sheet(r.aoa);
+  ws["!cols"] = r.aoa[0].map(h=> ({ wch: Math.max(10, Math.min(42, ...r.aoa.slice(0, 80).map(row=> String(row[r.aoa[0].indexOf(h)] == null ? "" : row[r.aoa[0].indexOf(h)]).length + 2))) }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, invNombreHoja(nombre) || "SEMINUEVOS");
+  wb.__wittUsadas = r;
+  return wb;
+}
 // Lee un archivo y regresa el libro (Excel tal cual; CSV como una hoja con el nombre elegido).
 function invLeerArchivo(file, nombreCsv){
   return new Promise((resolve, reject)=>{
@@ -8818,25 +8942,42 @@ function invLeerArchivo(file, nombreCsv){
         const buf = new Uint8Array(rd.result);
         if(invEsCsv(file)){
           const txt = invTextoCsv(buf);
+          const wbU = invLibroUsadas(txt, nombreCsv || "SEMINUEVOS");   // v4.8: reporte de Usadas de SIA → tabla limpia
+          if(wbU){ resolve(wbU); return; }
           // raw: el texto se queda como viene (fechas d/m/aaaa y ceros a la izquierda no se alteran)
           const wb = XLSX.read(txt, { type:"string", FS: invSeparadorCsv(txt), raw:true });
           const viejo = wb.SheetNames[0], nuevo = invNombreHoja(nombreCsv) || invNombreHoja(invSinExt(file.name)) || "Hoja1";
           if(viejo && viejo !== nuevo){ wb.Sheets[nuevo] = wb.Sheets[viejo]; delete wb.Sheets[viejo]; wb.SheetNames[0] = nuevo; }
           resolve(wb);
-        } else resolve(XLSX.read(buf, { type:"array", cellDates:true }));
+        } else {
+          const wb = XLSX.read(buf, { type:"array", cellDates:true });
+          // v4.8: el mismo reporte de Usadas abierto y guardado en Excel también se acomoda
+          try{
+            if(wb.SheetNames.length === 1){
+              const csvTxt = XLSX.utils.sheet_to_csv(wb.Sheets[wb.SheetNames[0]], { rawNumbers:true });
+              if(invEsReporteUsadas(csvTxt)){ const wbU = invLibroUsadas(csvTxt, wb.SheetNames[0]); if(wbU){ resolve(wbU); return; } }
+            }
+          }catch(e){ console.warn("usadas xlsx", e); }
+          resolve(wb);
+        }
       }catch(e){ reject(e); }
     };
     rd.readAsArrayBuffer(file);
   });
 }
 // Ventana para nombrar cada CSV. Regresa Map(archivo -> nombre) o null si se cancela.
-function invPedirNombres(csvs){
+function invTextoDe(file){
+  return new Promise((res)=>{ const rd = new FileReader(); rd.onerror = ()=> res(""); rd.onload = ()=>{ try{ res(invTextoCsv(new Uint8Array(rd.result))); }catch(e){ res(""); } }; rd.readAsArrayBuffer(file); });
+}
+function invPedirNombres(csvs, info){
+  info = info || new Map();
+  const sug = (f)=> (info.get(f) && info.get(f).nombre) || invNombreHoja(invSinExt(f.name));
   return new Promise((resolve)=>{
     const m = $("#modal-csvnom"), list = $("#csvnom-list");
-    if(!m || !list){ resolve(new Map(csvs.map(f=> [f, invNombreHoja(invSinExt(f.name))]))); return; }
+    if(!m || !list){ resolve(new Map(csvs.map(f=> [f, sug(f)]))); return; }
     list.innerHTML = csvs.map((f, i)=> `<div class="addx-sheet" style="display:block;">
-        <div class="nm" style="white-space:normal;">${escapeHtml(f.name)}<small>Nombre de la hoja en la app</small></div>
-        <input type="text" data-csvnom="${i}" maxlength="31" autocomplete="off" value="${escapeHtml(invNombreHoja(invSinExt(f.name)))}" style="width:100%;box-sizing:border-box;margin-top:8px;min-height:44px;padding:10px 12px;border-radius:12px;background:var(--g-card,var(--card));color:var(--g-ink,var(--txt));box-shadow:inset 0 0 0 1px var(--sep,rgba(127,127,127,.3));font:600 16px/1.2 var(--font,inherit);">
+        <div class="nm" style="white-space:normal;">${escapeHtml(f.name)}<small>${info.get(f) && info.get(f).usadas ? `Reporte de Unidades Usadas de SIA: se acomoda solo en columnas (${info.get(f).usadas} unidad${info.get(f).usadas === 1 ? "" : "es"})` : "Nombre de la hoja en la app"}</small></div>
+        <input type="text" data-csvnom="${i}" maxlength="31" autocomplete="off" value="${escapeHtml(sug(f))}" style="width:100%;box-sizing:border-box;margin-top:8px;min-height:44px;padding:10px 12px;border-radius:12px;background:var(--g-card,var(--card));color:var(--g-ink,var(--txt));box-shadow:inset 0 0 0 1px var(--sep,rgba(127,127,127,.3));font:600 16px/1.2 var(--font,inherit);">
       </div>`).join("");
     const cerrar = (val)=>{ m.classList.remove("show"); $("#csvnom-ok").onclick = null; $("#csvnom-cancel").onclick = null; resolve(val); };
     $("#csvnom-cancel").onclick = ()=> cerrar(null);
@@ -8882,7 +9023,11 @@ async function invSubir(lista, modo){
   }
   const csvs = buenos.filter(invEsCsv);
   let nombres = new Map();
-  if(csvs.length){ nombres = await invPedirNombres(csvs); if(!nombres) return; }
+  if(csvs.length){
+    const info = new Map();
+    for(const f of csvs){ try{ const r = invReporteUsadas(await invTextoDe(f)); if(r) info.set(f, { usadas: r.unidades, nombre: "SEMINUEVOS" }); }catch(e){} }
+    nombres = await invPedirNombres(csvs, info); if(!nombres) return;
+  }
   const libros = [];
   for(const f of buenos){
     try{ libros.push({ f, wb: await invLeerArchivo(f, nombres.get(f)), nombre: invEsCsv(f) ? (nombres.get(f) || invSinExt(f.name)) : f.name }); }
@@ -28781,7 +28926,7 @@ $("#orph-close")?.addEventListener("click", ()=> $("#modal-orphans").classList.r
 
   /* ---------------- 3. VERSIÓN (abajo del selector) ---------------- */
   // OJO al publicar: subir este número Y el de version.json (publicar-github\version.json) al mismo valor.
-  var VERSION_WEB = "4.7", FECHA_WEB = "16-dic-2026";
+  var VERSION_WEB = "4.8", FECHA_WEB = "16-dic-2026";
   W.__wittVersion = VERSION_WEB;
   try{
     var inner = $("#app-launcher .launcher-inner");
